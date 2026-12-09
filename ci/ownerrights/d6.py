@@ -540,29 +540,6 @@ store(fh, [ace(b'2003', RD), OWNALL])
 st, sid = open_fh(out, fh, OPEN4_SHARE_ACCESS_BOTH)
 t('neither WRITE nor APPEND: OPEN for writing', st, NFS4ERR_ACCESS)
 
-################################################################ 8.4.1
-print('##### 8.4.1 the flags')
-fh = newfile(P, data=b'x')[1]
-rc, o = srv('sysctl vfs.nfsd.enable_stringtouid; id out')
-note(o.replace('\n', '; '))
-# Names are taken only through nfsuserd, which these measurements do not
-# run otherwise; numbers are taken as of the kind the flag says.
-rc, o = srv('nfsuserd -domain d6test; sleep 2; sysctl vfs.nfsd.enable_stringtouid')
-G = ace(b'out@d6test', RD, ACE4_IDENTIFIER_GROUP)
-st = put(root, fh, FATTR4_ACL, [G, OWNF])
-t('ACE4_IDENTIFIER_GROUP on "out", a user and no group: SETATTR', st, NFS4_OK)
-v = get(root, fh, FATTR4_ACL)
-note('read back %s' % show(v))
-t('ACE4_IDENTIFIER_GROUP on a user: out reads',
-  open_fh(out, fh, OPEN4_SHARE_ACCESS_READ)[0], NFS4_OK)
-t('ACE4_IDENTIFIER_GROUP on a user: m2 does not',
-  open_fh(m2, fh, OPEN4_SHARE_ACCESS_READ)[0], NFS4ERR_ACCESS)
-# With nfsuserd a name that is neither is the default group, as before.
-st = put(root, fh, FATTR4_ACL, [ace(b'nosuch@d6test', RD, ACE4_IDENTIFIER_GROUP), OWNF])
-note('a name neither user nor group, with nfsuserd: %s %s' % (name(st),
-     show(get(root, fh, FATTR4_ACL))))
-srv('pkill nfsuserd; sleep 2; pgrep -l nfsuserd')
-
 ################################################################ 8.4.3
 print('##### 8.4.3 the who values')
 fh = newfile(P)[1]
@@ -668,5 +645,33 @@ for old in (0, 1):
       '%o' % (attrs(root, fh, [FATTR4_MODE])[FATTR4_MODE] & 0o777), '600')
 sysctl('vfs.zfs.acl_mode_old', 1)
 
+
+################################################################ 8.4.1
+print('##### 8.4.1 the flags')
+fh = newfile(P, data=b'x')[1]
+rc, o = srv('sysctl vfs.nfsd.enable_stringtouid; id out')
+note(o.replace('\n', '; '))
+# Names are taken only through nfsuserd, which these measurements do not
+# run otherwise; numbers are taken as of the kind the flag says.
+# Last of all: once nfsuserd has run, a name nobody has is the default
+# user or group, here and for everything after.
+rc, o = srv('nfsuserd -domain d6test; sleep 10; pgrep -l nfsuserd | head -2')
+note('nfsuserd: ' + o.replace('\n', '; '))
+G = ace(b'out@d6test', RD, ACE4_IDENTIFIER_GROUP)
+st = put(root, fh, FATTR4_ACL, [G, OWNF])
+if st == NFS4_OK and [e.who for e in get(root, fh, FATTR4_ACL)][0] != b'2003':
+    srv('sleep 10')
+    st = put(root, fh, FATTR4_ACL, [G, OWNF])
+t('ACE4_IDENTIFIER_GROUP on "out", a user and no group: SETATTR', st, NFS4_OK)
+v = get(root, fh, FATTR4_ACL)
+note('read back %s' % show(v))
+t('ACE4_IDENTIFIER_GROUP on a user: out reads',
+  open_fh(out, fh, OPEN4_SHARE_ACCESS_READ)[0], NFS4_OK)
+t('ACE4_IDENTIFIER_GROUP on a user: m2 does not',
+  open_fh(m2, fh, OPEN4_SHARE_ACCESS_READ)[0], NFS4ERR_ACCESS)
+# With nfsuserd a name that is neither is the default group, as before.
+st = put(root, fh, FATTR4_ACL, [ace(b'nosuch@d6test', RD, ACE4_IDENTIFIER_GROUP), OWNF])
+note('a name neither user nor group, with nfsuserd: %s %s' % (name(st),
+     show(get(root, fh, FATTR4_ACL))))
 
 ################################################################ end
