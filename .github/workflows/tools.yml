@@ -1,0 +1,156 @@
+name: tools
+# The tools that read and write ACLs on the server itself, against ZFS with
+# OWNER_RIGHTS@, CREATOR_OWNER@ and CREATOR_GROUP@: cp, mv, ls and find of
+# this tree, bsdtar of zakinko/libarchive, Samba's vfs_zfsacl of
+# zakinko/samba with zakinko/libsunacl, each beside the release's.
+# Started by hand only.  The kernel and ZFS are built as in ownerrights.yml.
+on:
+  workflow_dispatch:
+    inputs:
+      libarchive:
+        default: nfs4-extended-who
+      libsunacl:
+        default: nfs4-extended-who
+      samba:
+        default: nfs4-extended-who
+      schilytools:
+        default: nfs4-extended-who
+concurrency:
+  group: tools-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  measure:
+    runs-on: ubuntu-24.04
+    # The first run: no measurement yet.  To be set to twice what it takes.
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          sparse-checkout: |
+            sys
+            bin/setfacl
+            bin/getfacl
+            bin/ls
+            bin/mv
+            bin/cp
+            usr.bin/find
+            lib/libc/posix1e
+            lib/libc/include
+            cddl
+            share/mk
+            ci
+      - name: The branches of the other trees
+        id: src
+        run: |
+          mkdir -p out ext
+          for r in libarchive:${{ inputs.libarchive }} libsunacl:${{ inputs.libsunacl }} samba:${{ inputs.samba }} schilytools:${{ inputs.schilytools }}; do
+            git clone -q --depth 1 -b ${r#*:} https://github.com/zakinko/${r%%:*} ext/${r%%:*}
+            echo "${r%%:*} $(git -C ext/${r%%:*} log -1 --format='%H %s')" | tee -a out/commits.txt
+          done
+          git log --format='%h %s' -4 | tee -a out/commits.txt
+          k=$(git rev-parse HEAD:sys HEAD:bin HEAD:lib HEAD:cddl HEAD:share | sha256sum | cut -c1-24)
+          echo "key=tools-built-$k-$(cat ci/ownerrights/build.sh ci/ownerrights/acltype.c | sha256sum | cut -c1-12)" >> "$GITHUB_OUTPUT"
+          s=$(cat ci/ownerrights/tools/build-tools.sh; git -C ext/samba rev-parse HEAD; git -C ext/libsunacl rev-parse HEAD)
+          echo "skey=tools-samba-$(echo "$s" | sha256sum | cut -c1-24)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v4
+        id: built
+        with:
+          path: built.tar.zst
+          key: ${{ steps.src.outputs.key }}
+      - uses: vmactions/freebsd-vm@v1
+        with:
+          release: '15.1'
+          mem: 12288
+          cpu: 4
+          sync: 'no'
+          copyback: false
+          run: uname -a
+      - name: Scripts into the VM
+        run: |
+          ssh freebsd 'mkdir -p /var/tmp/or/ci /var/tmp/or/out /var/tmp/or/variants /usr/orsrc'
+          scp -q ci/ownerrights/*.sh ci/ownerrights/*.c ci/ownerrights/tools/*.sh freebsd:/var/tmp/or/ci/
+      - name: Members and packages
+        run: |
+          ssh freebsd 'sh /var/tmp/or/ci/users.sh' 2>&1 | tee out/users.txt || true
+          ssh freebsd 'env ASSUME_ALWAYS_YES=yes pkg install -y cmake ninja python3 pkgconf gnutls bison perl5 git star >/var/tmp/or/out/pkg-build.log 2>&1; tail -3 /var/tmp/or/out/pkg-build.log; which cmake ninja python3 bison'
+      - name: Build the kernel and the tools of the tree
+        if: steps.built.outputs.cache-hit != 'true'
+        timeout-minutes: 16
+        run: |
+          tar -cf - --exclude=.git --exclude=sys/contrib/device-tree --exclude=./ci --exclude=./out --exclude=./ext . |
+              ssh freebsd 'tar -xf - -C /usr/orsrc'
+          ssh -o ServerAliveInterval=30 freebsd 'sh /var/tmp/or/ci/build.sh /usr/orsrc' 2>&1 | tee out/build.txt
+          scp -q freebsd:/var/tmp/or/out/built.tar.zst .
+      - uses: actions/cache/save@v4
+        if: steps.built.outputs.cache-hit != 'true'
+        with:
+          path: built.tar.zst
+          key: ${{ steps.src.outputs.key }}
+      - name: Put a build from the cache in place
+        if: steps.built.outputs.cache-hit == 'true'
+        run: |
+          tar -cf - --exclude=.git --exclude=sys --exclude=./ci --exclude=./out --exclude=./ext . |
+              ssh freebsd 'tar -xf - -C /usr/orsrc'
+          tar -cf - sys/sys/acl.h sys/sys/unistd.h sys/kern/subr_acl_nfs4.c | ssh freebsd 'tar -xf - -C /usr/orsrc'
+          scp -q built.tar.zst freebsd:/var/tmp/or/out/
+          ssh freebsd 'tar -xf /var/tmp/or/out/built.tar.zst -C / && ls -l /boot/kernel.*/kernel /var/tmp/or/bin'
+          ssh freebsd 'mkdir -p /var/tmp/or/inc/sys /var/tmp/or/obj/acl && cp /usr/orsrc/sys/sys/acl.h /usr/orsrc/sys/sys/unistd.h /var/tmp/or/inc/sys/ &&
+            cd /usr/orsrc/lib/libc/posix1e && for f in acl_*.c /usr/orsrc/sys/kern/subr_acl_nfs4.c; do b=$(basename $f .c); [ $b = acl_compat ] && continue;
+            cc -O2 -D_ACL_PRIVATE -I/var/tmp/or/inc -I/usr/orsrc/lib/libc/include -I. -c $f -o /var/tmp/or/obj/acl/$b.o; done && ar rcs /var/tmp/or/obj/libacl.a /var/tmp/or/obj/acl/*.o'
+      - uses: actions/cache/restore@v4
+        id: samba
+        with:
+          path: samba.tar.zst
+          key: ${{ steps.src.outputs.skey }}
+      - name: Build cp, find, bsdtar, libsunacl and Samba
+        timeout-minutes: 90
+        run: |
+          tar -cf - -C ext . | ssh freebsd 'mkdir -p /var/tmp/or/ext && tar -xf - -C /var/tmp/or/ext'
+          if [ -f samba.tar.zst ]; then
+            scp -q samba.tar.zst freebsd:/var/tmp/or/out/
+            ssh freebsd 'tar -xf /var/tmp/or/out/samba.tar.zst -C /'
+            ssh freebsd 'sed -i "" "/^echo \"=== Samba\"/,\$d" /var/tmp/or/ci/build-tools.sh'
+          fi
+          ssh -o ServerAliveInterval=30 freebsd 'sh /var/tmp/or/ci/build-tools.sh /usr/orsrc' 2>&1 | tee out/build-tools.txt
+          [ -f samba.tar.zst ] || ssh freebsd 'cd / && tar --zstd -cf /var/tmp/or/out/samba.tar.zst var/tmp/or/samba var/tmp/or/sunacl'
+          [ -f samba.tar.zst ] || scp -q freebsd:/var/tmp/or/out/samba.tar.zst .
+      - uses: actions/cache/save@v4
+        if: steps.samba.outputs.cache-hit != 'true'
+        with:
+          path: samba.tar.zst
+          key: ${{ steps.src.outputs.skey }}
+      - name: Build logs
+        if: failure()
+        run: scp -q 'freebsd:/var/tmp/or/out/*.log' out/ || true
+      - name: Boot the built kernel
+        run: sh ci/ownerrights/boot.sh kernel.or 2>&1 | tee out/boot-or.txt
+      - name: cp, mv, ls, find and bsdtar
+        id: tools
+        timeout-minutes: 15
+        run: |
+          ssh freebsd 'kldload -n zfs; sh /var/tmp/or/ci/t-tools.sh' 2>&1 | tee out/tools.txt
+          grep -q '^unexpected: 0$' out/tools.txt
+      - name: Samba
+        id: samba_t
+        if: always()
+        timeout-minutes: 15
+        run: |
+          ssh freebsd 'sh /var/tmp/or/ci/t-samba.sh' 2>&1 | tee out/samba.txt
+          grep -q '^unexpected: 0$' out/samba.txt
+      - name: Kernel messages
+        if: always()
+        run: |
+          ssh -o ConnectTimeout=20 freebsd 'dmesg -a | tail -80' > out/dmesg.txt 2>&1 || true
+          scp -q 'freebsd:/var/tmp/or/sm/log/log.*' out/ 2>/dev/null || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: tools
+          path: out/
+          retention-days: 30
