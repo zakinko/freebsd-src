@@ -1,0 +1,395 @@
+name: ownerrights
+# OWNER_RIGHTS@ (draft-ietf-nfsv4-acls-update-06 8.4.3): build the kernel,
+# the ZFS module and the tools in a FreeBSD VM with its own compiler, boot
+# them, and measure a group area on ZFS locally, through the FreeBSD NFSv4
+# client and through the Linux one.  Started by hand only.
+#
+# The tree has the switches of ACL_TYPE_NFS4X and of the EXCHANGE_ID flag
+# that tells a client which knows all of an ACL apart; set as below, the
+# server is as the one before them, and those steps are the measurements
+# of that version done again (the control):
+#	vfs.acl_nfs4_extwho=1 vfs.nfsd.exchid_extwho=0 vfs.nfsd.create_acl_asgiven=1
+# The steps named "xdacl" measure ACL_TYPE_NFS4X on the machine itself,
+# those named "EXCHANGE_ID" the flag, with clients that set it, clients
+# that do not, the releases 15.0 and 15.1 in a second VM as client and as
+# server, and the runner's Linux as client and as server.
+#
+# Of draft-ietf-nfsv4-acls-update-06's rest, the switches that change what
+# was there are set back for all of the above as well:
+#	vfs.zfs.acl_trivial_old=1 vfs.zfs.acl_delete_old=1 vfs.zfs.acl_mode_old=1
+# and the steps named "draft-06" measure them as they come.
+# The time limits are about twice what the runs took (the job of
+# 2026-12-11, the build of 2026-12-09, 4 minutes).  The last step
+# fails the job on any measurement not as expected or not finished.
+on:
+  workflow_dispatch:
+concurrency:
+  group: ownerrights-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  measure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 60
+          sparse-checkout: |
+            sys
+            bin/setfacl
+            bin/getfacl
+            bin/ls
+            bin/mv
+            lib/libc/posix1e
+            lib/libc/include
+            cddl
+            share/mk
+            tests/sys/acl
+            ci
+      - name: The files of the other kernels, and the key of the build
+        id: src
+        run: |
+          mkdir -p out variants
+          # variant NAME SUBJECT FILE...: the tree's files with what the
+          # commit of that subject did to them taken back.
+          variant() {
+            n=$1; c=$(git log --format=%H -1 --grep="$2"); shift 2
+            test -n "$c"
+            git diff "$c" "$c^" -- "$@" | git apply
+            for i in "$@"; do
+              mkdir -p "variants/$n/$(dirname $i)"
+              cp "$i" "variants/$n/$i"
+              git checkout -q -- "$i"
+              if cmp -s "variants/$n/$i" "$i"; then exit 1; fi
+            done
+          }
+          # so: the client does not know the who.  nt: the NFS code has no
+          # who for a tag ZFS stores.
+          variant so '^nfscl: Accept OWNER_RIGHTS@' sys/fs/nfs/nfs_commonacl.c
+          mkdir -p variants/nt/sys/fs/nfs
+          python3 ci/ownerrights/notag.py sys/fs/nfs/nfs_commonacl.c > variants/nt/sys/fs/nfs/nfs_commonacl.c
+          (cd variants && find . -type f | sort | xargs sha256sum) | tee out/variants.txt
+          k=$(git rev-parse HEAD:sys HEAD:bin HEAD:lib HEAD:cddl HEAD:share | sha256sum | cut -c1-24)
+          echo "key=or-built-$k-$(cat ci/ownerrights/build.sh ci/ownerrights/acltype.c out/variants.txt | sha256sum | cut -c1-12)" >> "$GITHUB_OUTPUT"
+          git log --format='%h %s' -12 | tee out/commits.txt
+      - uses: actions/cache/restore@v4
+        id: built
+        with:
+          path: built.tar.zst
+          key: ${{ steps.src.outputs.key }}
+      - uses: vmactions/freebsd-vm@v1
+        with:
+          release: '15.1'
+          mem: 10240
+          cpu: 4
+          sync: 'no'
+          copyback: false
+          run: uname -a
+      - name: Scripts and tests into the VM
+        run: |
+          ssh freebsd 'mkdir -p /var/tmp/or/ci /var/tmp/or/out /usr/orsrc'
+          scp -q ci/ownerrights/*.sh ci/ownerrights/*.c freebsd:/var/tmp/or/ci/
+          scp -q -r variants freebsd:/var/tmp/or/
+          tar -cf - tests/sys/acl | ssh freebsd 'tar -xf - -C /usr/orsrc'
+      - name: Members and tools
+        run: |
+          ssh freebsd 'sh /var/tmp/or/ci/users.sh' 2>&1 | tee out/users.txt || true
+          sh ci/ownerrights/linux-client.sh 2>&1 | tee out/linux-client.txt || true
+      - name: Control and regression tests on the release's kernel
+        timeout-minutes: 20
+        run: |
+          ssh freebsd 'sh /var/tmp/or/ci/t-control.sh' > out/control-stock.txt 2> out/control-stock.err || true
+          cat out/control-stock.err; wc -l out/control-stock.txt
+          ssh freebsd 'sh /var/tmp/or/ci/regress.sh /usr/orsrc' > out/regress-stock.txt 2> out/regress-stock.err || true
+          cat out/regress-stock.err out/regress-stock.txt
+          ssh freebsd 'sh /var/tmp/or/ci/t-excl.sh' 2>&1 | tee out/excl-stock.txt || true
+      - name: Build
+        if: steps.built.outputs.cache-hit != 'true'
+        timeout-minutes: 8
+        run: |
+          tar -cf - --exclude=.git --exclude=sys/contrib/device-tree --exclude=./ci --exclude=./out . |
+              ssh freebsd 'tar -xf - -C /usr/orsrc'
+          ssh -o ServerAliveInterval=30 freebsd 'sh /var/tmp/or/ci/build.sh /usr/orsrc' 2>&1 | tee out/build.txt
+          scp -q freebsd:/var/tmp/or/out/built.tar.zst .
+      - name: Build logs
+        if: failure()
+        run: scp -q 'freebsd:/var/tmp/or/out/*.log' out/ || true
+      - uses: actions/cache/save@v4
+        if: steps.built.outputs.cache-hit != 'true'
+        with:
+          path: built.tar.zst
+          key: ${{ steps.src.outputs.key }}
+      - name: Put a build from the cache in place
+        if: steps.built.outputs.cache-hit == 'true'
+        run: |
+          scp -q built.tar.zst freebsd:/var/tmp/or/out/
+          ssh freebsd 'tar -xf /var/tmp/or/out/built.tar.zst -C / && ls -l /boot/kernel.*/kernel /var/tmp/or/bin'
+      - name: Boot the built kernel
+        run: sh ci/ownerrights/boot.sh kernel.or 2>&1 | tee out/boot-or.txt
+      - name: The switches as the version before
+        run: |
+          ssh freebsd 'sysctl vfs.acl_nfs4_extwho=1 vfs.nfsd.exchid_extwho=0 vfs.nfsd.create_acl_asgiven=1'
+          ssh freebsd 'kldload -n zfs; sysctl vfs.zfs.acl_trivial_old=1 vfs.zfs.acl_delete_old=1 vfs.zfs.acl_mode_old=1'
+      - name: On the machine itself
+        continue-on-error: true
+        timeout-minutes: 15
+        run: ssh freebsd 'sh /var/tmp/or/ci/t-local.sh' 2>&1 | tee out/local.txt || true
+      - name: The line in the kernel log when aclmode=discard takes entries away
+        continue-on-error: true
+        timeout-minutes: 15
+        run: ssh freebsd 'sh /var/tmp/or/ci/t-note.sh' 2>&1 | tee out/note.txt || true
+      - name: The feature
+        continue-on-error: true
+        timeout-minutes: 10
+        run: ssh freebsd 'sh /var/tmp/or/ci/t-feature.sh' 2>&1 | tee out/feature.txt || true
+      - name: Control and regression tests on the built kernel
+        continue-on-error: true
+        timeout-minutes: 15
+        run: |
+          ssh freebsd 'sh /var/tmp/or/ci/t-control.sh built' > out/control-built.txt 2> out/control-built.err || true
+          cat out/control-built.err; wc -l out/control-built.txt
+          ssh freebsd 'sh /var/tmp/or/ci/regress.sh /usr/orsrc built' > out/regress-built.txt 2> out/regress-built.err || true
+          cat out/regress-built.err out/regress-built.txt
+          scp -q 'freebsd:/var/tmp/or/out/regress-*.err' out/ || true
+          echo "--- control, release against built"
+          diff -u out/control-stock.txt out/control-built.txt | tee out/control.diff && echo "control: the same" || true
+          echo "--- tests/sys/acl, release against built"
+          diff -u out/regress-stock.txt out/regress-built.txt | tee out/regress.diff && echo "regress: the same" || true
+          ssh freebsd 'sh /var/tmp/or/ci/t-excl.sh built' 2>&1 | tee out/excl-built.txt || true
+      - name: NFS server
+        run: ssh freebsd 'sh /var/tmp/or/ci/nfs-server.sh /tank/s' 2>&1 | tee out/nfs-server.txt || true
+      - name: The FreeBSD client, 4.0, 4.1 and 4.2
+        continue-on-error: true
+        timeout-minutes: 40
+        run: |
+          for v in 0 1 2; do
+            ssh freebsd "TMO=30 sh /var/tmp/or/ci/t-nfs-fbsd.sh $v" 2>&1 | tee out/nfs-fbsd-4.$v.txt || true
+          done
+      - name: The Linux client, 4.1, 4.2 and 4.0
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          ssh -f -N -o ExitOnForwardFailure=yes -L 2049:127.0.0.1:2049 freebsd
+          sleep 2
+          for v in 4.1 4.2 4.0; do
+            sh ci/ownerrights/t-nfs-linux.sh "$PWD/out" $v || true
+          done
+          sh ci/ownerrights/pynfs.sh "$PWD/out" && sh ci/ownerrights/excl.sh "$PWD/out" or || true
+          pkill -f -- '-L 2049:127.0.0.1:2049' || true
+      - name: xdacl, on the machine itself
+        continue-on-error: true
+        timeout-minutes: 15
+        run: |
+          ssh freebsd 'sysctl vfs.acl_nfs4_extwho=0 vfs.nfsd.create_acl_asgiven=0'
+          ssh freebsd 'sh /var/tmp/or/ci/t-xdacl-local.sh' 2>&1 | tee out/xdacl-local.txt || true
+          ssh freebsd 'sh /var/tmp/or/ci/regress.sh /usr/orsrc built' > out/regress-xdacl.txt 2> out/regress-xdacl.err || true
+          echo "--- tests/sys/acl, release against built with the switches as they come"
+          diff -u out/regress-stock.txt out/regress-xdacl.txt && echo "regress: the same" || true
+      - name: EXCHANGE_ID, by pynfs and the Linux client
+        id: exidpynfs
+        continue-on-error: true
+        timeout-minutes: 40
+        run: |
+          ssh -f -N -o ExitOnForwardFailure=yes -L 2049:127.0.0.1:2049 freebsd
+          sleep 2
+          sh ci/ownerrights/pynfs.sh "$PWD/out" || true
+          cp ci/ownerrights/exid.py "$HOME/pynfs/nfs4.1/"
+          cp ci/ownerrights/exid40.py "$HOME/pynfs/nfs4.0/"
+          (cd "$HOME/pynfs/nfs4.1" && timeout 1200 python3 ./exid.py /tank/s) 2>&1 | tee out/exid.txt || true
+          (cd "$HOME/pynfs/nfs4.0" && timeout 120 python3 ./exid40.py /tank/s) 2>&1 | tee out/exid40.txt || true
+          for v in 4.1 4.2 4.0; do
+            sh ci/ownerrights/t-exid-linux.sh "$PWD/out" $v || true
+          done
+          ssh freebsd 'sysctl vfs.nfsd.exchid_extwho=0'
+          pkill -f -- '-L 2049:127.0.0.1:2049' || true
+      - name: EXCHANGE_ID, the FreeBSD client of the tree
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          # server and client bit: both set (a new client), the server's
+          # alone, the client's alone and a bit the server does not take
+          # (the client sends its EXCHANGE_ID again without it); NFSv4.0
+          # has no EXCHANGE_ID.
+          for v in 1 2; do
+            for sc in 2048:2048 2048:0 0:2048 4096:2048; do
+              ssh freebsd "TMO=30 sh /var/tmp/or/ci/t-exid-fbsd.sh $v ${sc%:*} ${sc#*:}" 2>&1 |
+                  tee out/exid-fbsd-4.$v-${sc%:*}-${sc#*:}.txt || true
+            done
+          done
+          ssh freebsd "TMO=30 sh /var/tmp/or/ci/t-exid-fbsd.sh 0 2048 2048" 2>&1 |
+              tee out/exid-fbsd-4.0-2048-2048.txt || true
+      - name: EXCHANGE_ID, the runner's Linux nfsd as a server that does not know the flag
+        continue-on-error: true
+        timeout-minutes: 10
+        run: sh ci/ownerrights/t-exid-linuxsrv.sh "$PWD/out" || true
+      - name: EXCHANGE_ID, FreeBSD 15.0 and 15.1 in a second VM
+        continue-on-error: true
+        timeout-minutes: 30
+        run: |
+          curl -fsSL -o anyvm.py https://raw.githubusercontent.com/anyvm-org/anyvm/v0.7.9/anyvm.py
+          for r in 15.0 15.1; do
+            n=rel${r%.*}${r#*.}
+            python3 anyvm.py --os freebsd --release $r --ssh-name $n --ssh-port 10$(echo $r | tr -d .) \
+                --mem 2048 --cpu 2 --data-dir "$HOME/anyvm-$n" -d > out/anyvm-$n.log 2>&1 || { tail -20 out/anyvm-$n.log; continue; }
+            ssh -o ConnectTimeout=30 $n 'uname -a' || { tail -20 out/anyvm-$n.log; continue; }
+            sh ci/ownerrights/t-exid-rel.sh client $n "$PWD/out" || true
+            sh ci/ownerrights/t-exid-rel.sh server $n "$PWD/out" || true
+            ssh $n 'shutdown -p now' || true
+            sleep 20
+          done
+      - name: draft-06, the switches as they come
+        run: |
+          ssh freebsd 'kldload -n zfs; sysctl vfs.zfs.acl_trivial_old=0 vfs.zfs.acl_delete_old=0 vfs.zfs.acl_mode_old=0'
+          ssh freebsd 'sysctl vfs.acl_nfs4_extwho=0 vfs.nfsd.exchid_extwho=0 vfs.nfsd.create_acl_asgiven=0 vfs.nfsd.acl_choice=0'
+      - name: draft-06, on the machine itself
+        id: d6local
+        continue-on-error: true
+        timeout-minutes: 6
+        run: |
+          ssh freebsd 'sh /var/tmp/or/ci/t-d6-local.sh' 2>&1 | tee out/d6-local.txt
+          # tests/sys/acl expects the mode of zfs_mode_compute() after a
+          # setfacl; with vfs.zfs.acl_mode_old=1 the rest of draft-06 has
+          # to give what the release gives, and with 0 only the rwx bits of
+          # ls -l may differ (10.5), never the "+" or a mv.
+          ssh freebsd 'sysctl vfs.zfs.acl_mode_old=1 >&2; REGTAG=d6m1 sh /var/tmp/or/ci/regress.sh /usr/orsrc built' > out/regress-d6m1.txt 2> out/regress-d6m1.err || true
+          ssh freebsd 'sysctl vfs.zfs.acl_mode_old=0 >&2; REGTAG=d6 sh /var/tmp/or/ci/regress.sh /usr/orsrc built' > out/regress-d6.txt 2> out/regress-d6.err || true
+          scp -q 'freebsd:/var/tmp/or/out/regress-d6*-*.err' out/ || true
+          echo "--- tests/sys/acl, release against built with the draft-06 switches as they come"
+          diff -u out/regress-stock.txt out/regress-d6m1.txt | tee out/regress-d6m1.diff && echo "regress, acl_mode_old=1: the same" || true
+          diff -u out/regress-stock.txt out/regress-d6.txt | tee out/regress-d6.diff || true
+      - name: draft-06, by pynfs
+        id: d6pynfs
+        continue-on-error: true
+        timeout-minutes: 15
+        run: |
+          ssh -f -N -o ExitOnForwardFailure=yes -L 2049:127.0.0.1:2049 freebsd
+          sleep 2
+          sh ci/ownerrights/pynfs.sh "$PWD/out"
+          cp ci/ownerrights/d6.py ci/ownerrights/exid.py "$HOME/pynfs/nfs4.1/"
+          cp ci/ownerrights/d6_40.py "$HOME/pynfs/nfs4.0/"
+          rc=0
+          (cd "$HOME/pynfs/nfs4.1" && timeout 1200 python3 ./d6.py /tank/s) 2>&1 | tee out/d6.txt || rc=1
+          (cd "$HOME/pynfs/nfs4.0" && timeout 120 python3 ./d6_40.py /tank/s) 2>&1 | tee out/d6-40.txt || rc=1
+          (cd "$HOME/pynfs/nfs4.1" && timeout 1200 python3 ./exid.py /tank/s) 2>&1 | tee out/exid-d6.txt || rc=1
+          pkill -f -- '-L 2049:127.0.0.1:2049' || true
+          exit $rc
+      - name: Boot the kernel whose NFS code has no who for the tag
+        run: |
+          sh ci/ownerrights/boot.sh kernel.nt 2>&1 | tee out/boot-nt.txt
+          ssh freebsd 'kldload -n zfs; sysctl vfs.zfs.acl_trivial_old=1 vfs.zfs.acl_delete_old=1 vfs.zfs.acl_mode_old=1'
+      - name: An ACL with an entry the server cannot name
+        continue-on-error: true
+        timeout-minutes: 10
+        run: |
+          ssh freebsd 'sh /var/tmp/or/ci/import.sh tank && sh /var/tmp/or/ci/nfs-server.sh /tank/s' || true
+          ssh freebsd 'sysctl vfs.acl_nfs4_extwho=1 vfs.nfsd.exchid_extwho=0 vfs.nfsd.create_acl_asgiven=1'
+          ssh freebsd 'sh /var/tmp/or/ci/t-notag.sh' 2>&1 | tee out/notag.txt || true
+          ssh -f -N -o ExitOnForwardFailure=yes -L 2049:127.0.0.1:2049 freebsd
+          sleep 2
+          {
+            echo "--- the same from the Linux client"
+            sudo mount -t nfs -o vers=4.1,proto=tcp,port=2049,addr=127.0.0.1,clientaddr=127.0.0.1,sec=sys,hard,timeo=100,retrans=2 127.0.0.1:/tank/s /mnt/or
+            sudo stat -c '%A %U:%G %n' /mnt/or/or/f; echo "  stat rc=$?"
+            sudo nfs4_getfacl /mnt/or/or/f; echo "  nfs4_getfacl rc=$?"
+            sudo nfs4_getfacl /mnt/or/stock/f; echo "  nfs4_getfacl of the other rc=$?"
+            sudo umount /mnt/or
+          } 2>&1 | tee -a out/notag.txt || true
+          pkill -f -- '-L 2049:127.0.0.1:2049' || true
+      - name: Boot the kernel whose client does not know the who
+        run: |
+          sh ci/ownerrights/boot.sh kernel.so 2>&1 | tee out/boot-so.txt
+          ssh freebsd 'kldload -n zfs; sysctl vfs.zfs.acl_trivial_old=1 vfs.zfs.acl_delete_old=1 vfs.zfs.acl_mode_old=1'
+      - name: The FreeBSD client that does not know the who
+        continue-on-error: true
+        timeout-minutes: 30
+        run: |
+          ssh freebsd 'sh /var/tmp/or/ci/import.sh tank && sh /var/tmp/or/ci/nfs-server.sh /tank/s' || true
+          ssh freebsd 'sysctl vfs.acl_nfs4_extwho=1 vfs.nfsd.exchid_extwho=0 vfs.nfsd.create_acl_asgiven=1'
+          ssh freebsd 'TMO=30 sh /var/tmp/or/ci/t-nfs-fbsd.sh 1' 2>&1 | tee out/nfs-fbsd-before-4.1.txt || true
+          ssh freebsd 'sh /var/tmp/or/ci/t-excl.sh built' 2>&1 | tee out/excl-so.txt || true
+      - name: Boot the release's kernel
+        run: sh ci/ownerrights/boot.sh kernel 2>&1 | tee out/boot-stock.txt
+      - name: The release against the pools and the who
+        continue-on-error: true
+        timeout-minutes: 10
+        run: |
+          ssh freebsd 'sh /var/tmp/or/ci/t-old.sh' 2>&1 | tee out/old.txt || true
+          ssh freebsd 'sh /var/tmp/or/ci/nfs-server.sh /tank3' 2>&1 | tee -a out/nfs-server.txt || true
+          ssh -f -N -o ExitOnForwardFailure=yes -L 2049:127.0.0.1:2049 freebsd
+          sleep 2
+          sh ci/ownerrights/t-nfs-linux-old.sh "$PWD/out" || true
+          pkill -f -- '-L 2049:127.0.0.1:2049' || true
+      - name: Verdict
+        if: always()
+        env:
+          OUTCOMES: >-
+            d6local=${{ steps.d6local.outcome }}
+            d6pynfs=${{ steps.d6pynfs.outcome }}
+        run: |
+          bad=0
+          for o in $OUTCOMES; do
+            case $o in *=success) ;; *) echo "step not finished well: $o"; bad=1;; esac
+          done
+          for f in exid exid40 d6 d6-40 exid-d6 exid-linux-4.1 exid-linux-4.2 exid-linux-4.0 \
+              exid-linuxsrv exid-fbsd-4.0-2048-2048 \
+              exid-rel-client-rel150 exid-rel-server-rel150 exid-rel-client-rel151 exid-rel-server-rel151; do
+            l=$(grep '^unexpected: ' out/$f.txt 2>/dev/null | tail -1)
+            c=$(grep '^checks: ' out/$f.txt 2>/dev/null | tail -1)
+            echo "$f: ${l:-no result} ${c}"
+            [ "$l" = "unexpected: 0" ] || bad=1
+          done
+          for v in 1 2; do
+            for sc in 2048-2048 2048-0 0-2048 4096-2048; do
+              f=exid-fbsd-4.$v-$sc
+              l=$(grep '^unexpected: ' out/$f.txt 2>/dev/null | tail -1)
+              c=$(grep '^checks: ' out/$f.txt 2>/dev/null | tail -1)
+              echo "$f: ${l:-no result} ${c}"
+              [ "$l" = "unexpected: 0" ] || bad=1
+            done
+          done
+          # Apart from the name rsync makes up, and 05.sh that only the
+          # built setfacl can run.
+          t=$(sed 's/\.f\.[A-Za-z0-9]\{6\}/.f.X/' out/control-stock.txt | diff - <(sed 's/\.f\.[A-Za-z0-9]\{6\}/.f.X/' out/control-built.txt) | wc -l || true)
+          echo "control: $t lines differ"; [ "$t" = 0 ] || bad=1
+          t=$(sed '/^### 05.sh/,$d' out/regress-built.txt | diff out/regress-stock.txt - | wc -l || true)
+          echo "regress: $t lines differ"; [ "$t" = 0 ] || bad=1
+          # The same with the draft-06 switches as they come: the "+" of
+          # ls -l and the mv from ZFS to UFS (acl_is_trivial_np()).
+          # Under the draft-06 switches: against the run with the switches
+          # as before, only the 'e' of the mode entries in getfacl, and with
+          # acl_mode_old=0 the rwx bits of ls -l, may differ
+          # (regress-check.pl); never the "+" or a mv.
+          for m in m1 m0; do
+            tag=d6m1; [ $m = m0 ] && tag=d6
+            perl ci/ownerrights/regress-check.pl $m out $tag | tee out/regress-check-$tag.txt | tail -12
+            t=$(tail -1 out/regress-check-$tag.txt | sed 's/.*: //')
+            echo "regress, draft-06 ($tag): $t not accounted for"; [ "$t" = 0 ] || bad=1
+          done
+          grep -h -A1 -- '\$ ls .*-- failed' out/regress-d6-0[0-4].err | grep ' != ' | sort | uniq -c
+          t=$(grep -c '^FAILED' out/d6-local.txt || true)
+          echo "d6-local: $t FAILED"; [ "$t" = 0 ] || bad=1
+          exit $bad
+      - name: Kernel messages
+        if: always()
+        run: |
+          ssh -o ConnectTimeout=20 freebsd 'uptime; ls /var/crash; dmesg -a | tail -150' > out/dmesg.txt 2>&1 || true
+          ssh -o ConnectTimeout=20 freebsd 'grep -i -E "panic|KASSERT|assert" /var/log/messages | tail -20' > out/panic.txt 2>&1 || true
+          cat out/panic.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ownerrights
+          path: out/
+          retention-days: 30
+      # The built kernel, for the release of it (release-kernel.yml).
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: built
+          path: built.tar.zst
+          retention-days: 30
