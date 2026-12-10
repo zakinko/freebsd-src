@@ -1,0 +1,39 @@
+name: release-kernel
+# Put the kernel, ZFS module and tools an ownerrights run built (the
+# artifact "built", built.tar.zst, unpacked at / on FreeBSD 15.1 gives
+# /boot/kernel.or and /var/tmp/or) in a release of this repository, for
+# the measurements of other trees to boot as a client.  Started by hand.
+on:
+  workflow_dispatch:
+    inputs:
+      repo:
+        description: repository of the run
+        default: nsrg-fmlorg/freebsd-src
+      run:
+        description: id of the run
+        required: true
+      tag:
+        description: tag of the release
+        default: ownerrights-exid1-kernel
+concurrency:
+  group: release-kernel
+  cancel-in-progress: false
+permissions:
+  contents: write
+  actions: read
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - run: |
+          gh run download "${{ inputs.run }}" -R "${{ inputs.repo }}" -n built -D d
+          ls -l d
+          sha256sum d/built.tar.zst
+          h=$(gh api "repos/${{ inputs.repo }}/actions/runs/${{ inputs.run }}" -q .head_sha)
+          gh release create "${{ inputs.tag }}" -R "${{ github.repository }}" \
+              --target main --title "${{ inputs.tag }}" \
+              --notes "Built by ${{ inputs.repo }} run ${{ inputs.run }}, commit $h. Unpack at / on FreeBSD 15.1 and boot /boot/kernel.or." \
+              d/built.tar.zst
