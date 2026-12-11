@@ -9,6 +9,8 @@ name: ownerrights
 # server's NFS ports are mapped on the runner (nat below), so the other
 # VMs reach them at their gateway and Windows at an address of
 # its own relayed to them (relay.sh).
+# Here only the clients that make files by an NFSv3 EXCLUSIVE create, and
+# v3excl.py, which sends that create and the SETATTR after it by hand.
 # Started by hand only.  The time limit is twice the first run's.
 on:
   workflow_dispatch:
@@ -23,7 +25,7 @@ defaults:
 jobs:
   measure:
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
@@ -129,13 +131,11 @@ jobs:
           ssh freebsd 'tar -xf /var/tmp/or/out/built.tar.zst -C / && ls -l /boot/kernel.*/kernel /var/tmp/or/bin'
       - name: Boot the built kernel
         run: sh ci/ownerrights/boot.sh kernel.or 2>&1 | tee out/boot-or.txt
-      - name: Windows, booting while the clients run
-        run: sh ci/ownerrights/v3/win-host.sh START 172.31.255.1 /tank/s
       - name: The server, NFSv3 as well
         run: |
           ssh freebsd 'kldload -n zfs; sysctl vfs.zfs.acl_mode_old vfs.zfs.acl_trivial_old vfs.zfs.acl_delete_old vfs.nfsd.create_acl_asgiven vfs.nfsd.xdacl'
           ssh freebsd 'sh /var/tmp/or/ci/v3-pool-fbsd.sh && sh /var/tmp/or/ci/nfs-server.sh /tank/s && sh /var/tmp/or/ci/v3-server-fbsd.sh' 2>&1 | tee out/v3-server.txt
-          ssh freebsd 'sh /var/tmp/or/ci/sareas-fbsd.sh fb lxa lxn nb win' 2>&1 | tee out/v3-areas.txt
+          ssh freebsd 'sh /var/tmp/or/ci/sareas-fbsd.sh fb lxa lxn raw' 2>&1 | tee out/v3-areas.txt
           sudo ss -lntup | grep -E ':(111|2049|4046) ' || true
           rpcinfo -p 127.0.0.1 || true
       - name: The FreeBSD client of the same kernel
@@ -152,28 +152,11 @@ jobs:
             { sudo mount -v -t nfs -o $o 127.0.0.1:/tank/s /mnt/v3 && grep /mnt/v3 /proc/mounts &&
               sudo sh ci/ownerrights/v3/t-v3.sh /mnt/v3 $a nfsacl; sudo umount /mnt/v3; } 2>&1 | tee out/v3-linux-$a.txt
           done
-      - name: A NetBSD VM, as a client
-        uses: vmactions/netbsd-vm@v1
-        continue-on-error: true
-        with:
-          release: '11.0'
-          mem: 1024
-          copyback: false
-          sync: 'no'
-          run: uname -a
-      - name: The NetBSD client
-        continue-on-error: true
-        timeout-minutes: 15
+      - name: The SETATTR after an EXCLUSIVE create, by hand
+        timeout-minutes: 10
         run: |
-          scp -q ci/ownerrights/v3/t-v3.sh ci/ownerrights/v3/users-nb.sh netbsd:/var/tmp/
-          ssh netbsd 'sh /var/tmp/users-nb.sh; mkdir -p /mnt/v3 && mount_nfs -3 -T 192.168.122.2:/tank/s /mnt/v3 && sh /var/tmp/t-v3.sh /mnt/v3 nb; umount /mnt/v3' 2>&1 | tee out/v3-netbsd.txt
-      - name: Windows
-        timeout-minutes: 60
-        run: |
-          sh ci/ownerrights/v3/relay.sh 172.31.255.1
-          : > $HOME/win/shared/go.txt
-          sh ci/ownerrights/v3/win-host.sh WAIT x x out || true
-          tail -c 30000 out/win-v3.log || true
+          sudo python3 ci/ownerrights/v3/v3excl.py 127.0.0.1 /tank/s v3or-raw v3st-raw \
+              --restart "ssh freebsd 'service nfsd restart; service mountd restart'; sleep 5" 2>&1 | tee out/v3excl.txt
       - name: What the server holds
         if: always()
         run: |
