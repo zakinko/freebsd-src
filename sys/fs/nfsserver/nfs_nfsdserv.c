@@ -414,7 +414,7 @@ int
 nfsrvd_setattr(struct nfsrv_descript *nd, __unused int isdgram,
     vnode_t vp, struct nfsexstuff *exp)
 {
-	struct nfsvattr nva, nva2;
+	struct nfsvattr nva, nva2, nva3;
 	u_int32_t *tl;
 	int preat_ret = 1, postat_ret = 1, gcheck = 0, error = 0;
 	int gotproxystateid;
@@ -739,8 +739,25 @@ nfsrvd_setattr(struct nfsrv_descript *nd, __unused int isdgram,
 	    }
 #endif
 	} else if (!nd->nd_repstat) {
-		nd->nd_repstat = nfsvno_setattr(vp, &nva, nd->nd_cred, p,
-		    exp);
+		/*
+		 * The first Setattr of the mode by the user who made the file
+		 * by an NFSv3 EXCLUSIVE Create (nfsrv_v3exclsetattr()) sets
+		 * the mode as for EXCLUSIVE4 above, the rest as any other.
+		 */
+		if ((nd->nd_flag & ND_NFSV3) != 0 && NFSVNO_ISSETMODE(&nva) &&
+		    nva2.na_uid == nd->nd_cred->cr_uid &&
+		    nfsrv_v3exclsetattr(nd, vp, p)) {
+			NFSVNO_ATTRINIT(&nva3);
+			NFSVNO_SETATTRVAL(&nva3, mode, nva.na_mode);
+			nva3.na_vaflags |= VA_NOACLCHECK;
+			NFSVNO_SETACTIVE(&nva3, vaflags);
+			nd->nd_repstat = nfsvno_setattr(vp, &nva3,
+			    nd->nd_cred, p, exp);
+			NFSVNO_UNSET(&nva, mode);
+		}
+		if (!nd->nd_repstat)
+			nd->nd_repstat = nfsvno_setattr(vp, &nva, nd->nd_cred,
+			    p, exp);
 	}
 	if (nd->nd_flag & (ND_NFSV2 | ND_NFSV3)) {
 		postat_ret = nfsvno_getattr(vp, &nva, nd, p, 1, NULL);
@@ -1515,6 +1532,14 @@ nfsrvd_create(struct nfsrv_descript *nd, __unused int isdgram,
 		if (exclusive_flag && !nd->nd_repstat && (cverf[0] != tverf[0]
 		    || cverf[1] != tverf[1]))
 			nd->nd_repstat = EEXIST;
+		/*
+		 * nfsvno_createsub() clears exclusive_flag when it made the
+		 * file, and not when it found the file there with the same
+		 * verifier: that Create could be sent again for another turn.
+		 */
+		if (how == NFSCREATE_EXCLUSIVE && exclusive_flag == 0 &&
+		    !nd->nd_repstat)
+			nfsrv_v3exclcreated(nd, &fh);
 		diraft_ret = nfsvno_getattr(dirp, &diraft, nd, p, 0, NULL);
 		vrele(dirp);
 		if (!nd->nd_repstat) {
