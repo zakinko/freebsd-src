@@ -156,7 +156,7 @@ jobs:
         timeout-minutes: 10
         run: |
           sudo python3 ci/ownerrights/v3/v3excl.py 127.0.0.1 /tank/s v3or-raw v3st-raw \
-              --restart "ssh freebsd 'service nfsd restart; service mountd restart'; sleep 5" 2>&1 | tee out/v3excl.txt
+              --restart "ssh freebsd 'service nfsd restart && service mountd restart' && sleep 5" 2>&1 | tee out/v3excl.txt
       - name: What the server holds
         if: always()
         run: |
