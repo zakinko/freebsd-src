@@ -5782,6 +5782,101 @@ out:
 }
 
 /*
+ * NFSv3 has the same Setattr after an EXCLUSIVE Create (RFC 1813 Sec.
+ * 3.3.8: the Create stores the verifier where the attributes would go,
+ * and "the client ... must issue a SETATTR to set the correct file
+ * attributes"), but no Open to mark.  So the Create notes the file
+ * handle and the user here, for NFSRV_V3EXCL_SECS seconds, and
+ * nfsrv_v3exclsetattr() answers yes for the first Setattr of the mode by
+ * that user, as nfsrv_exclsetattr() does for EXCLUSIVE4.  Without it, a
+ * file made with mode 0 under an inherited OWNER_RIGHTS@ entry kept mode
+ * 0 and open(2) with O_EXCL failed with EPERM.
+ *
+ * The notes are few and in memory only.  One that is pushed out by
+ * newer ones, has run out of time, or went with a restart of the nfsd
+ * leaves the Setattr to be checked as any other, as before.
+ */
+#define	NFSRV_V3EXCL_MAX	64
+#define	NFSRV_V3EXCL_SECS	60
+
+static struct nfsrv_v3excl {
+	fhandle_t	fh;
+	uid_t		uid;
+	time_t		expiry;		/* 0 when the slot is free */
+} nfsrv_v3excl[NFSRV_V3EXCL_MAX];
+static struct mtx nfsrv_v3excl_mtx;
+MTX_SYSINIT(nfsv3excl, &nfsrv_v3excl_mtx, "nfsv3excl", MTX_DEF);
+
+void
+nfsrv_v3exclcreated(struct nfsrv_descript *nd, fhandle_t *fhp)
+{
+	struct nfsrv_v3excl *e, *use;
+	time_t now;
+	int i;
+
+	now = NFSD_MONOSEC;
+	use = NULL;
+	mtx_lock(&nfsrv_v3excl_mtx);
+	for (i = 0; i < NFSRV_V3EXCL_MAX; i++) {
+		e = &nfsrv_v3excl[i];
+		if (e->expiry != 0 && e->expiry >= now &&
+		    NFSBCMP(&e->fh, fhp, sizeof(*fhp)) != 0) {
+			/* The oldest goes when all are in use. */
+			if (use == NULL || (use->expiry != 0 &&
+			    e->expiry < use->expiry))
+				use = e;
+			continue;
+		}
+		/* Free, out of time, or this file again: take it. */
+		use = e;
+		break;
+	}
+	use->fh = *fhp;
+	use->uid = nd->nd_cred->cr_uid;
+	use->expiry = now + NFSRV_V3EXCL_SECS;
+	mtx_unlock(&nfsrv_v3excl_mtx);
+}
+
+bool
+nfsrv_v3exclsetattr(struct nfsrv_descript *nd, vnode_t vp, NFSPROC_T *p)
+{
+	struct nfsrv_v3excl *e;
+	fhandle_t fh;
+	time_t now;
+	bool ret;
+	int i;
+
+	ret = false;
+	if (nfsvno_getfh(vp, &fh, p) != 0)
+		return (false);
+	now = NFSD_MONOSEC;
+	mtx_lock(&nfsrv_v3excl_mtx);
+	for (i = 0; i < NFSRV_V3EXCL_MAX; i++) {
+		e = &nfsrv_v3excl[i];
+		if (e->expiry == 0 ||
+		    NFSBCMP(&e->fh, &fh, sizeof(fh)) != 0)
+			continue;
+		if (e->expiry >= now && e->uid == nd->nd_cred->cr_uid) {
+			e->expiry = 0;
+			ret = true;
+		}
+		break;
+	}
+	mtx_unlock(&nfsrv_v3excl_mtx);
+	return (ret);
+}
+
+/* The nfsd is going: so are the notes. */
+void
+nfsrv_v3exclclear(void)
+{
+
+	mtx_lock(&nfsrv_v3excl_mtx);
+	memset(nfsrv_v3excl, 0, sizeof(nfsrv_v3excl));
+	mtx_unlock(&nfsrv_v3excl_mtx);
+}
+
+/*
  * Check for a write delegation and do a CBGETATTR if there is one, updating
  * the attributes, as required.
  * Should I return an error if I can't get the attributes? (For now, I'll

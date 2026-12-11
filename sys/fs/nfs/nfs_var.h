@@ -133,6 +133,9 @@ int nfsrv_checksetattr(vnode_t, struct nfsrv_descript *,
     nfsv4stateid_t *, struct nfsvattr *, nfsattrbit_t *, struct nfsexstuff *,
     NFSPROC_T *);
 bool nfsrv_exclsetattr(struct nfsrv_descript *, vnode_t, NFSPROC_T *);
+void nfsrv_v3exclcreated(struct nfsrv_descript *, fhandle_t *);
+bool nfsrv_v3exclsetattr(struct nfsrv_descript *, vnode_t, NFSPROC_T *);
+void nfsrv_v3exclclear(void);
 int nfsrv_checkgetattr(struct nfsrv_descript *, vnode_t,
     struct nfsvattr *, nfsattrbit_t *, NFSPROC_T *);
 int nfsrv_nfsuserdport(struct nfsuserd_args *, NFSPROC_T *);
