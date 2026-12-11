@@ -78,3 +78,23 @@ $ getfacl -q xxx
 
 $ rm xxx
 
+
+# setfacl -b sets the ACL a chmod makes, which gives the mode back where
+# the others may do what the group may not.
+$ touch yyy
+$ chmod 604 yyy
+$ setfacl -b yyy
+$ ls -l yyy | cut -d' ' -f1
+> -rw----r--
+
+$ chmod 602 yyy
+$ setfacl -b yyy
+$ ls -l yyy | cut -d' ' -f1
+> -rw-----w-
+
+$ chmod 451 yyy
+$ setfacl -b yyy
+$ ls -l yyy | cut -d' ' -f1
+> -r--r-x--x
+
+$ rm yyy
