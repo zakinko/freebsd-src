@@ -1100,13 +1100,8 @@ struct nfsex_oldargs {
 };
 
 /*
- * These export flags should be defined, but there are no bits left.
- * Maybe a separate mnt_exflag field could be added or the mnt_flag
- * field increased to 64 bits?
+ * This export flag should be defined, but there is no bit for it yet.
  */
-#ifndef	MNT_EXSTRICTACCESS
-#define	MNT_EXSTRICTACCESS	0x0
-#endif
 #ifndef MNT_EXV4ONLY
 #define	MNT_EXV4ONLY		0x0
 #endif

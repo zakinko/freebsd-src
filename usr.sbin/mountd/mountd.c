@@ -3011,6 +3011,12 @@ do_opt(char **cpp, char **endcpp, struct exportlist *ep, struct grouplist *grp,
 			}
 			*exflagsp |= (MNT_EXTLS | MNT_EXTLSCERT |
 			    MNT_EXTLSCERTUSER);
+		} else if (!strcmp(cpopt, "strictaccess")) {
+			if (fnd_equal == 1) {
+				syslog(LOG_ERR, "= after op: %s", cpopt);
+				return (1);
+			}
+			*exflagsp |= MNT_EXSTRICTACCESS;
 		} else {
 			syslog(LOG_ERR, "bad opt %s", cpopt);
 			return (1);

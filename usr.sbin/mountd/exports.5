@@ -25,7 +25,7 @@
 .\" OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF
 .\" SUCH DAMAGE.
 .\"
-.Dd August 24, 2025
+.Dd December 15, 2026
 .Dt EXPORTS 5
 .Os
 .Sh NAME
@@ -264,6 +264,16 @@ The option
 is a synonym for
 .Fl ro
 in an effort to be backward compatible with older export file formats.
+.Pp
+The
+.Fl strictaccess
+option makes the server check the file's permissions for its owner
+on every read, write and lock, as it does for other users.
+Without it, the owner of a file may read and write it, and lock it,
+even when its mode or ACL denies the owner that access,
+so that a process which changes the permissions of a file after
+opening it can keep using it.
+RFC 8881 permits either behavior.
 .Pp
 .Tn WebNFS
 exports strictly according to the spec (RFC 2054 and RFC 2055) can
