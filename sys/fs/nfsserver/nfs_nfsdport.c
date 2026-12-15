@@ -673,13 +673,15 @@ nfsvno_accchk(struct vnode *vp, accmode_t accmode, struct ucred *cred,
 
 	/*
 	 * Allow certain operations for the owner (reads and writes
-	 * on files that are already open).
+	 * on files that are already open), unless the export asks
+	 * for the permissions to be applied to the owner as well.
 	 */
 	if (override != NFSACCCHK_NOOVERRIDE &&
 	    (error == EPERM || error == EACCES)) {
 		if (cred->cr_uid == 0 && (override & NFSACCCHK_ALLOWROOT))
 			error = 0;
-		else if (override & NFSACCCHK_ALLOWOWNER) {
+		else if ((override & NFSACCCHK_ALLOWOWNER) != 0 &&
+		    !NFSVNO_EXSTRICTACCESS(exp)) {
 			getret = VOP_GETATTR(vp, &vattr, cred);
 			if (getret == 0 && cred->cr_uid == vattr.va_uid)
 				error = 0;

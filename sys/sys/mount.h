@@ -412,6 +412,7 @@ struct mntoptnames {
 #define	MNT_EXTLS	0x0000004000000000ULL /* require TLS */
 #define	MNT_EXTLSCERT	0x0000008000000000ULL /* require TLS with client cert */
 #define	MNT_EXTLSCERTUSER 0x0000010000000000ULL /* require TLS with user cert */
+#define	MNT_EXSTRICTACCESS 0x0000040000000000ULL /* no owner override */
 
 /*
  * Flags set by internal operations, but visible to the user.
