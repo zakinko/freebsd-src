@@ -54,6 +54,8 @@ service nfscbd onestart || nfscbd
 tail -8 /var/log/messages
 tcpdump -i lo0 -s 0 -w $O/out/pnfs-$L.pcap tcp port 2049 >/dev/null 2>&1 &
 p=$!
+tcpdump -i ${e1}a -s 0 -w $O/out/pnfs-ds-$L.pcap tcp port 2049 >/dev/null 2>&1 &
+p2=$!
 sleep 2
 mkdir -p /mnt/p
 set +x
@@ -65,6 +67,10 @@ for v in 1 2; do
 	if kill -0 $mp 2>/dev/null; then
 		echo "    mount still waiting after 40s"
 		procstat -kk $mp | cut -c1-220
+		echo "    DS jail:"
+		for q in $(pgrep -j ds nfsd); do procstat -kk $q | sed 1d | cut -c1-220; done
+		jexec ds sockstat -4 | grep -w 2049
+		sockstat -4 | grep 10.9.2
 		for q in $(pgrep -j none nfsd) $(pgrep nfscbd); do procstat -kk $q | sed 1d | cut -c1-220; done
 		kill -9 $mp
 		continue
@@ -86,7 +92,7 @@ echo "--- client layout statistics"
 nfsstat -c -E 2>/dev/null | grep -i -A2 'layout' | head -8
 tail -8 /var/log/messages
 set -x
-sleep 1; kill $p; wait $p 2>/dev/null
+sleep 1; kill $p $p2; wait $p $p2 2>/dev/null
 service nfscbd onestop
 service nfsd onestop; service mountd onestop
 umount -f /data0
