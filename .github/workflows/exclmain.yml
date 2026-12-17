@@ -69,7 +69,7 @@ jobs:
         run: scp -q 'freebsd:/var/tmp/or/out/*.log' out/ || true
       - name: Before and after, FreeBSD nfsd, Linux knfsd, pNFS
         continue-on-error: true
-        timeout-minutes: 40
+        timeout-minutes: 70
         run: |
           for k in so or; do
             sh ci/exclmain/boot.sh kernel.$k 2>&1 | tee out/boot-$k.txt || continue
@@ -82,7 +82,7 @@ jobs:
               sudo sh -c 'for f in /lx/d/a/n*; do stat -c "%A %U:%G %n" $f; getfacl -p $f; done; rm -f /lx/d/a/n*'
             } > out/lx-$k.txt 2>&1 || true
             pkill -f -- '-R 12049:127.0.0.1:2049' || true
-            ssh freebsd "sh /var/tmp/or/ci/t-pnfs.sh $k" > out/pnfs-$k.txt 2>&1 || true
+            timeout 600 ssh freebsd "sh /var/tmp/or/ci/t-pnfs.sh $k" > out/pnfs-$k.txt 2>&1 || true
           done
       - name: GUARDED4, before and after
         continue-on-error: true

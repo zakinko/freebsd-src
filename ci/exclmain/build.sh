@@ -60,7 +60,7 @@ include GENERIC
 ident EXCLMAIN
 options INVARIANTS
 options INVARIANT_SUPPORT
-makeoptions MODULES_OVERRIDE="zfs"
+makeoptions MODULES_OVERRIDE="zfs nullfs if_epair if_bridge tmpfs"
 C
 (cd $S/sys/amd64/conf && config EXCLMAIN)
 K=$S/sys/amd64/compile/EXCLMAIN
