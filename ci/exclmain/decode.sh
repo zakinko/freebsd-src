@@ -8,6 +8,7 @@ for f; do
 	    -Y 'nfs.opcode == 18 || nfs.opcode == 34 || nfs.opcode == 50' \
 	    -T fields -e frame.number -e _ws.col.Info 2>/dev/null |
 	    cut -c1-220 | head -80
+	case $f in *pnfs*) tshark -r "$f" -Y nfs -T fields -e frame.number -e _ws.col.Info 2>/dev/null | cut -c1-200 | head -80;; esac
 	echo "--- the OPEN calls and replies in full"
 	tshark -r "$f" -d tcp.port==12049,rpc -Y 'nfs.opcode == 18' -O nfs \
 	    2>/dev/null > "${f%.pcap}.open.txt"

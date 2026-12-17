@@ -59,8 +59,17 @@ mkdir -p /mnt/p
 set +x
 for v in 1 2; do
 	echo "##### pNFS, NFSv4.$v"
-	timeout 60 mount -t nfs -o nfsv4,minorversion=$v,pnfs 127.0.0.1:/xp /mnt/p ||
-	    continue
+	mount -t nfs -o nfsv4,minorversion=$v,pnfs 127.0.0.1:/xp /mnt/p &
+	mp=$!; n=0
+	while kill -0 $mp 2>/dev/null && [ $n -lt 40 ]; do sleep 1; n=$((n + 1)); done
+	if kill -0 $mp 2>/dev/null; then
+		echo "    mount still waiting after 40s"
+		procstat -kk $mp | cut -c1-220
+		for q in $(pgrep -j none nfsd) $(pgrep nfscbd); do procstat -kk $q | sed 1d | cut -c1-220; done
+		kill -9 $mp
+		continue
+	fi
+	wait $mp || continue
 	nfsstat -m | grep -A1 /mnt/p
 	as m1 "mktemp /mnt/p/a/n$v.XXXXXX"
 	for f in /xp/a/n$v.*; do
