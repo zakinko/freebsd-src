@@ -66,7 +66,7 @@ jobs:
       - name: pNFS alone on the release kernel
         if: inputs.pnfs_only
         timeout-minutes: 15
-        run: timeout 600 ssh freebsd 'sh /var/tmp/or/ci/t-pnfs.sh rel' > out/pnfs-rel.txt 2>&1 || true
+        run: timeout 900 sh ci/exclmain/pnfs2.sh rel > out/pnfs2-rel.txt 2>&1 || true
       - name: Build
         if: ${{ !inputs.pnfs_only }}
         timeout-minutes: 100
@@ -93,7 +93,7 @@ jobs:
               sudo sh -c 'for f in /lx/d/a/n*; do stat -c "%A %U:%G %n" $f; getfacl -p $f; done; rm -f /lx/d/a/n*'
             } > out/lx-$k.txt 2>&1 || true
             pkill -f -- '-R 12049:127.0.0.1:2049' || true
-            timeout 600 ssh freebsd "sh /var/tmp/or/ci/t-pnfs.sh $k" > out/pnfs-$k.txt 2>&1 || true
+            timeout 900 sh ci/exclmain/pnfs2.sh $k > out/pnfs2-$k.txt 2>&1 || true
           done
       - name: GUARDED4, before and after
         if: ${{ !inputs.pnfs_only }}
@@ -111,8 +111,8 @@ jobs:
           scp -q 'freebsd:/var/tmp/or/out/*.pcap' out/ || true
           scp -q 'freebsd:/var/tmp/or/out/*.log' out/ || true
           sh ci/exclmain/decode.sh out/*.pcap > out/decode.txt 2>&1 || true
-          for f in out/*.pcap; do echo "== $f"; python3 -I ci/exclmain/setattr.py $f 2049; python3 -I ci/exclmain/setattr.py $f 12049; done > out/setattr.txt 2>&1 || true
-          for f in out/excl-*.txt out/lx-*.txt out/pnfs-*.txt; do echo "######## $f"; cat "$f"; done
+          for f in out/*.pcap; do echo "== $f"; python3 -I ci/exclmain/setattr.py $f 2049; python3 -I ci/exclmain/setattr.py $f 12049; python3 -I ci/exclmain/setattr.py $f 12051; done > out/setattr.txt 2>&1 || true
+          for f in out/excl-*.txt out/lx-*.txt out/pnfs*.txt; do echo "######## $f"; cat "$f"; done
       - uses: actions/upload-artifact@v4
         if: always()
         with:
