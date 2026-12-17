@@ -1,0 +1,108 @@
+name: exclmain
+# The NFSv4.1 exclusive create on main: build the kernel of the tree with
+# and without the change to the client in a FreeBSD VM, and measure mkstemp
+# against FreeBSD's nfsd on ZFS, against the Linux knfsd of the runner, on
+# a pNFS service made of two vnet jails, and with GUARDED4 forced.
+# Started by hand only.
+on:
+  workflow_dispatch:
+concurrency:
+  group: exclmain-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  measure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 3
+          sparse-checkout: |
+            sys
+            bin/setfacl
+            bin/getfacl
+            lib/libc/posix1e
+            lib/libc/include
+            cddl
+            share/mk
+            ci
+      - name: The client files before the change
+        run: |
+          mkdir -p out srvonly
+          c=$(git log --format=%H -1 --grep='^nfscl: Do not set the mode again')
+          test -n "$c"
+          for i in sys/fs/nfs/nfs_var.h sys/fs/nfsclient/nfs_clrpcops.c sys/fs/nfsclient/nfs_clvnops.c; do
+            mkdir -p "srvonly/$(dirname $i)"
+            git show "$c^:$i" > "srvonly/$i"
+            if cmp -s "srvonly/$i" "$i"; then exit 1; fi
+          done
+          git log --format='%h %ad %s' --date=short -3 | tee out/commits.txt
+      - name: Linux knfsd on the runner
+        run: sh ci/exclmain/lx-server.sh 2>&1 | tee out/lx-server.txt
+      - uses: vmactions/freebsd-vm@v1
+        with:
+          release: '15.1'
+          mem: 12288
+          cpu: 4
+          sync: 'no'
+          copyback: false
+          run: uname -a
+      - name: Scripts into the VM, members and tools
+        run: |
+          ssh freebsd 'mkdir -p /var/tmp/or/ci /var/tmp/or/out /usr/orsrc'
+          scp -q ci/exclmain/*.sh freebsd:/var/tmp/or/ci/
+          scp -q -r srvonly freebsd:/var/tmp/or/
+          ssh freebsd 'sh /var/tmp/or/ci/users.sh' 2>&1 | tee out/users.txt || true
+      - name: Build
+        timeout-minutes: 100
+        run: |
+          tar -cf - --exclude=.git --exclude=sys/contrib/device-tree --exclude=./ci --exclude=./out --exclude=./srvonly . |
+              ssh freebsd 'tar -xf - -C /usr/orsrc'
+          ssh -o ServerAliveInterval=30 freebsd 'sh /var/tmp/or/ci/build.sh /usr/orsrc' 2>&1 | tee out/build.txt
+      - name: Build logs
+        if: failure()
+        run: scp -q 'freebsd:/var/tmp/or/out/*.log' out/ || true
+      - name: Before and after, FreeBSD nfsd, Linux knfsd, pNFS
+        continue-on-error: true
+        timeout-minutes: 40
+        run: |
+          for k in so or; do
+            sh ci/exclmain/boot.sh kernel.$k 2>&1 | tee out/boot-$k.txt || continue
+            ssh freebsd "sh /var/tmp/or/ci/measure.sh $k" > out/excl-$k.txt 2>&1 || true
+            ssh -f -N -o ExitOnForwardFailure=yes -R 12049:127.0.0.1:2049 freebsd
+            sleep 2
+            {
+              ssh freebsd "sh /var/tmp/or/ci/t-lx.sh $k"
+              echo "--- on the Linux server"
+              sudo sh -c 'for f in /lx/d/a/n*; do stat -c "%A %U:%G %n" $f; getfacl -p $f; done; rm -f /lx/d/a/n*'
+            } > out/lx-$k.txt 2>&1 || true
+            pkill -f -- '-R 12049:127.0.0.1:2049' || true
+            ssh freebsd "sh /var/tmp/or/ci/t-pnfs.sh $k" > out/pnfs-$k.txt 2>&1 || true
+          done
+      - name: GUARDED4, before and after
+        continue-on-error: true
+        timeout-minutes: 20
+        run: |
+          for k in gs go; do
+            sh ci/exclmain/boot.sh kernel.$k 2>&1 | tee out/boot-$k.txt || continue
+            ssh freebsd "sh /var/tmp/or/ci/measure.sh $k" > out/excl-$k.txt 2>&1 || true
+          done
+      - name: Kernel messages and the captures
+        if: always()
+        run: |
+          ssh -o ConnectTimeout=20 freebsd 'uptime; dmesg -a | tail -150' > out/dmesg.txt 2>&1 || true
+          scp -q 'freebsd:/var/tmp/or/out/*.pcap' out/ || true
+          scp -q 'freebsd:/var/tmp/or/out/*.log' out/ || true
+          sh ci/exclmain/decode.sh out/*.pcap > out/decode.txt 2>&1 || true
+          for f in out/excl-*.txt out/lx-*.txt out/pnfs-*.txt; do echo "######## $f"; cat "$f"; done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: exclmain
+          path: out/
+          retention-days: 30
