@@ -8,6 +8,7 @@ built
 L=$1
 J=/var/tmp/jr
 set -x
+hostname freebsd.test
 service nfsd onestop; service mountd onestop
 kldload -n if_epair
 P=$O/pool; mkdir -p $P
@@ -44,15 +45,16 @@ jexec ds ifconfig ${e1}b inet 10.9.2.2/24 up
 ping -c 1 -t 3 10.9.1.2; ping -c 1 -t 3 10.9.2.2
 printf 'V4: /dsd -sec=sys\n/dsd -maproot=root -network 10.9.2.0/24\n' >/etc/exports.ds
 printf 'V4: / -sec=sys\n/xp -maproot=root -network 10.9.1.0/24\n' >/etc/exports.mds
-jexec ds sh -c 'rpcbind && mountd /etc/exports.ds && nfsd -u -t -n 4'
+jexec ds sh -c 'syslogd -s -f /etc/syslog.conf -P /var/run/syslog.pid; rpcbind && mountd /etc/exports.ds && nfsd -u -t -n 4'
 sleep 2
 jexec ds sockstat -4 -l
 timeout 60 mount -t nfs -o nfsv4,minorversion=2,soft,retrans=2 10.9.2.2:/ $J/mds/data0
 ls -la $J/mds/data0 | head -4
-jexec mds sh -c 'rpcbind && mountd /etc/exports.mds && nfsd -u -t -n 4 -p 10.9.2.2:/data0'
+jexec mds sh -c 'syslogd -s -f /etc/syslog.conf -P /var/run/syslog.pid; rpcbind && mountd /etc/exports.mds && nfsd -u -t -n 4 -p 10.9.2.2:/data0'
 sleep 3
 jexec mds sockstat -4 -l
 jls
+tail -30 /var/log/messages
 ps -axo pid,jid,command | grep -E 'nfsd|mountd' | grep -v grep
 service nfscbd onestart || nfscbd
 tcpdump -i ${e0}a -s 0 -w $O/out/pnfs-$L.pcap >/dev/null 2>&1 &

@@ -6,6 +6,11 @@ name: exclmain
 # Started by hand only.
 on:
   workflow_dispatch:
+    inputs:
+      pnfs_only:
+        description: 'Only set up pNFS on the release kernel'
+        type: boolean
+        default: false
 concurrency:
   group: exclmain-${{ github.ref }}
   cancel-in-progress: true
@@ -58,7 +63,12 @@ jobs:
           scp -q ci/exclmain/*.sh freebsd:/var/tmp/or/ci/
           scp -q -r srvonly freebsd:/var/tmp/or/
           ssh freebsd 'sh /var/tmp/or/ci/users.sh' 2>&1 | tee out/users.txt || true
+      - name: pNFS alone on the release kernel
+        if: inputs.pnfs_only
+        timeout-minutes: 15
+        run: timeout 600 ssh freebsd 'sh /var/tmp/or/ci/t-pnfs.sh rel' > out/pnfs-rel.txt 2>&1 || true
       - name: Build
+        if: ${{ !inputs.pnfs_only }}
         timeout-minutes: 100
         run: |
           tar -cf - --exclude=.git --exclude=sys/contrib/device-tree --exclude=./ci --exclude=./out --exclude=./srvonly . |
@@ -68,6 +78,7 @@ jobs:
         if: failure()
         run: scp -q 'freebsd:/var/tmp/or/out/*.log' out/ || true
       - name: Before and after, FreeBSD nfsd, Linux knfsd, pNFS
+        if: ${{ !inputs.pnfs_only }}
         continue-on-error: true
         timeout-minutes: 70
         run: |
@@ -85,6 +96,7 @@ jobs:
             timeout 600 ssh freebsd "sh /var/tmp/or/ci/t-pnfs.sh $k" > out/pnfs-$k.txt 2>&1 || true
           done
       - name: GUARDED4, before and after
+        if: ${{ !inputs.pnfs_only }}
         continue-on-error: true
         timeout-minutes: 20
         run: |
