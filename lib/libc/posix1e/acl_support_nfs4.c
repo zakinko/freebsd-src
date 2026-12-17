@@ -73,6 +73,33 @@ struct flagnames_struct a_access_masks[] =
      { ACL_MODIFY_SET, "modify_set", '\0'},
      { ACL_READ_SET, "read_set", '\0'},
      { ACL_WRITE_SET, "write_set", '\0'},
+     { ACL_AFS_LOCK, "afs_lock", '\0'},
+     { ACL_AFS_A, "afs_A", '\0'},
+     { ACL_AFS_B, "afs_B", '\0'},
+     { ACL_AFS_C, "afs_C", '\0'},
+     { ACL_AFS_D, "afs_D", '\0'},
+     { ACL_AFS_E, "afs_E", '\0'},
+     { ACL_AFS_F, "afs_F", '\0'},
+     { ACL_AFS_G, "afs_G", '\0'},
+     { ACL_AFS_H, "afs_H", '\0'},
+     { 0, 0, 0}};
+
+/*
+ * The AFS rights in short form, with AFS's own letters, after a '+' at
+ * the end of the permissions: "rwxp--aARWcCos+k--------".  They are
+ * apart because A, C and D are taken above.  Nothing follows the
+ * permissions where no AFS right is set, so other ACLs read as before.
+ */
+static struct flagnames_struct a_afs_masks[] =
+    {{ ACL_AFS_LOCK, "afs_lock", 'k'},
+     { ACL_AFS_A, "afs_A", 'A'},
+     { ACL_AFS_B, "afs_B", 'B'},
+     { ACL_AFS_C, "afs_C", 'C'},
+     { ACL_AFS_D, "afs_D", 'D'},
+     { ACL_AFS_E, "afs_E", 'E'},
+     { ACL_AFS_F, "afs_F", 'F'},
+     { ACL_AFS_G, "afs_G", 'G'},
+     { ACL_AFS_H, "afs_H", 'H'},
      { 0, 0, 0}};
 
 static const char *
@@ -221,10 +248,19 @@ int
 _nfs4_format_access_mask(char *str, size_t size, acl_perm_t var, int verbose)
 {
 
+	size_t off;
+
 	if (verbose)
 		return (format_flags_verbose(str, size, var, a_access_masks));
 
-	return (format_flags_compact(str, size, var, a_access_masks));
+	format_flags_compact(str, size, var, a_access_masks);
+	if ((var & ACL_AFS_BITS) == 0)
+		return (0);
+	off = strlen(str);
+	assert(off + 1 < size);
+	str[off] = '+';
+	return (format_flags_compact(str + off + 1, size - off - 1, var,
+	    a_afs_masks));
 }
 
 int
@@ -248,11 +284,26 @@ _nfs4_parse_access_mask(const char *str, acl_perm_t *perms)
 	int error, try_compact;
 	int tmpperms;
 
+	int afsperms = 0;
+	char *base, *afs;
+
 	error = parse_flags_verbose(str, &tmpperms, a_access_masks,
 	    "access permissions", &try_compact);
-	if (error && try_compact)
-		error = parse_flags_compact(str, &tmpperms,
+	if (error && try_compact) {
+		base = strdup(str);
+		if (base == NULL)
+			return (-1);
+		afs = strchr(base, '+');
+		if (afs != NULL)
+			*afs++ = '\0';
+		error = parse_flags_compact(base, &tmpperms,
 		    a_access_masks, "access permissions");
+		if (error == 0 && afs != NULL)
+			error = parse_flags_compact(afs, &afsperms,
+			    a_afs_masks, "access permissions");
+		free(base);
+		tmpperms |= afsperms;
+	}
 
 	*perms = tmpperms;
 

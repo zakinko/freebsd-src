@@ -40,7 +40,8 @@ _perm_is_invalid(acl_perm_t perm)
 
 	/* Check if more than a single bit is set. */
 	if ((perm & -perm) == perm &&
-	    (perm & (ACL_POSIX1E_BITS | ACL_NFS4_PERM_BITS)) == perm)
+	    (perm & (ACL_POSIX1E_BITS | ACL_NFS4_PERM_BITS | ACL_AFS_BITS)) ==
+	    perm)
 		return (0);
 
 	errno = EINVAL;

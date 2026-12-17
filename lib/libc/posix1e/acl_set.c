@@ -136,7 +136,8 @@ acl_set_permset(acl_entry_t entry_d, acl_permset_t permset_d)
 	}
 
 	if ((*permset_d & ACL_POSIX1E_BITS) != *permset_d) {
-		if ((*permset_d & ACL_NFS4_PERM_BITS) != *permset_d) {
+		if ((*permset_d & (ACL_NFS4_PERM_BITS | ACL_AFS_BITS)) !=
+		    *permset_d) {
 			errno = EINVAL;
 			return (-1);
 		}

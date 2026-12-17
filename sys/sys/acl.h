@@ -237,6 +237,27 @@ typedef void *acl_t;
 #define	ACL_NFS4_PERM_BITS	ACL_FULL_SET
 
 /*
+ * AFS rights with no NFSv4 counterpart: the lock right (k) and the
+ * rights A to H, which AFS leaves to a site to give meaning to.  Only
+ * a file system that keeps them takes them; they are not part of
+ * ACL_NFS4_PERM_BITS, and acl_nfs4_check() refuses them.  OpenZFS keeps
+ * them under aclscope=directory.  NFSv4 has no bits for them, and the
+ * NFS server does not send them.
+ */
+#define	ACL_AFS_LOCK		0x00010000
+#define	ACL_AFS_A		0x00020000
+#define	ACL_AFS_B		0x00040000
+#define	ACL_AFS_C		0x00080000
+#define	ACL_AFS_D		0x00100000
+#define	ACL_AFS_E		0x00200000
+#define	ACL_AFS_F		0x00400000
+#define	ACL_AFS_G		0x00800000
+#define	ACL_AFS_H		0x01000000
+
+#define	ACL_AFS_BITS		(ACL_AFS_LOCK | ACL_AFS_A | ACL_AFS_B | \
+    ACL_AFS_C | ACL_AFS_D | ACL_AFS_E | ACL_AFS_F | ACL_AFS_G | ACL_AFS_H)
+
+/*
  * Possible entry_id values for acl_get_entry(3).
  */
 #define	ACL_FIRST_ENTRY		0
