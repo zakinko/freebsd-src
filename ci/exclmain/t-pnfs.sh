@@ -40,11 +40,13 @@ timeout 60 mount -t nfs -o nfsv4,minorversion=2,soft,retrans=2 10.9.2.2:/ /data0
 ls -la /data0 | head -4
 printf 'V4: / -sec=sys\n/xp -maproot=root 127.0.0.1\n' >/etc/exports
 sysctl vfs.nfsd.enable_stringtouid=1 vfs.nfs.enable_uidtostring=1 vfs.nfsd.server_max_nfsvers=4 vfs.nfsd.server_min_nfsvers=4
-service mountd onestart
-nfsd -t -n 4 -p 10.9.2.2:/data0
+sysrc nfsv4_server_enable=YES nfs_server_flags='-t -n 4 -p 10.9.2.2:/data0'
+service nfsd onestart
 sleep 3
 sockstat -4 -l | grep -w 2049
 ps -axo pid,jid,command | grep -E '[n]fsd|[m]ountd'
+rpcinfo -p 127.0.0.1 | grep -E 'nfs|100003'
+grep -E 'nfsd|mountd|pNFS' /var/log/messages | tail -10
 service nfscbd onestart || nfscbd
 tail -8 /var/log/messages
 tcpdump -i lo0 -s 0 -w $O/out/pnfs-$L.pcap tcp port 2049 >/dev/null 2>&1 &
@@ -82,3 +84,4 @@ umount -f $J/ds
 zfs destroy -r pn/xp; zpool destroy pn
 ifconfig ${e1}a destroy
 rm -f /etc/exports.ds
+sysrc -x nfs_server_flags nfsv4_server_enable
