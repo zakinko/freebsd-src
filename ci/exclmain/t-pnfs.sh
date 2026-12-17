@@ -45,7 +45,10 @@ service nfsd onestart
 sleep 3
 sockstat -4 -l | grep -w 2049
 ps -axo pid,jid,command | grep -E '[n]fsd|[m]ountd'
-rpcinfo -p 127.0.0.1 | grep -E 'nfs|100003'
+rpcinfo -p 127.0.0.1
+for q in $(pgrep -j none nfsd); do procstat -kk $q | cut -c1-200; done
+sysctl vfs.nfsd.server_max_nfsvers vfs.nfsd.server_min_nfsvers vfs.nfsd.pnfsmirror 2>&1
+dmesg | tail -15
 grep -E 'nfsd|mountd|pNFS' /var/log/messages | tail -10
 service nfscbd onestart || nfscbd
 tail -8 /var/log/messages
