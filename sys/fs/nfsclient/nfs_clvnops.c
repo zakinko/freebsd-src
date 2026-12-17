@@ -1827,6 +1827,7 @@ nfs_create(struct vop_create_args *ap)
 	struct nfsvattr dnfsva, nfsva;
 	struct nfsfh *nfhp;
 	nfsquad_t cverf;
+	nfsattrbit_t attrset;
 	int error = 0, attrflag, dattrflag, fmode = 0;
 	struct vattr vattr;
 	bool is_nameddir, needs_nameddir, opennamed;
@@ -1881,7 +1882,7 @@ again:
 	cverf = nfs_get_cverf();
 	error = nfsrpc_create(dvp, cnp->cn_nameptr, cnp->cn_namelen,
 	    vap, cverf, fmode, cnp->cn_cred, curthread, &dnfsva, &nfsva,
-	    &nfhp, &attrflag, &dattrflag);
+	    &nfhp, &attrflag, &dattrflag, &attrset);
 	if (!error) {
 		if (nfhp == NULL)
 			(void) nfsrpc_lookup(dvp, cnp->cn_nameptr,
@@ -1912,6 +1913,15 @@ again:
 			goto again;
 		}
 	} else if (NFS_ISV34(dvp) && (fmode & O_EXCL)) {
+		/*
+		 * The server has set the mode it was given with the create.
+		 * What it reports back can still differ, as when an ACL the
+		 * file inherited takes part in it, and setting the mode
+		 * again would then be a chmod of the new file.
+		 */
+		if (NFSISSET_ATTRBIT(&attrset, NFSATTRBIT_MODE) ||
+		    NFSISSET_ATTRBIT(&attrset, NFSATTRBIT_MODEUMASK))
+			vap->va_mode = (mode_t)VNOVAL;
 		if (nfscl_checksattr(vap, &nfsva)) {
 			error = nfsrpc_setattr(newvp, vap, NULL, 0,
 			    cnp->cn_cred, curthread, &nfsva, &attrflag);

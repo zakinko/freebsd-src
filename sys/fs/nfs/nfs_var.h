@@ -493,7 +493,7 @@ int nfsrpc_mknod(vnode_t, char *, int, struct vattr *, u_int32_t,
     struct nfsvattr *, struct nfsfh **, int *, int *);
 int nfsrpc_create(vnode_t, char *, int, struct vattr *, nfsquad_t,
     int, struct ucred *, NFSPROC_T *, struct nfsvattr *, struct nfsvattr *,
-    struct nfsfh **, int *, int *);
+    struct nfsfh **, int *, int *, nfsattrbit_t *);
 int nfsrpc_remove(struct vnode *, char *, int, struct vnode *,
     struct nfsvattr *, int *, nfsremove_status *, struct nfsvattr *, int *,
     struct ucred *, NFSPROC_T *);
