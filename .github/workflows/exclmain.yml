@@ -21,7 +21,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 3
+          fetch-depth: 8
           sparse-checkout: |
             sys
             bin/setfacl
@@ -99,6 +99,7 @@ jobs:
           scp -q 'freebsd:/var/tmp/or/out/*.pcap' out/ || true
           scp -q 'freebsd:/var/tmp/or/out/*.log' out/ || true
           sh ci/exclmain/decode.sh out/*.pcap > out/decode.txt 2>&1 || true
+          for f in out/*.pcap; do echo "== $f"; python3 -I ci/exclmain/setattr.py $f 2049; python3 -I ci/exclmain/setattr.py $f 12049; done > out/setattr.txt 2>&1 || true
           for f in out/excl-*.txt out/lx-*.txt out/pnfs-*.txt; do echo "######## $f"; cat "$f"; done
       - uses: actions/upload-artifact@v4
         if: always()
