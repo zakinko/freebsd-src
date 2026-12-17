@@ -94,6 +94,9 @@ jobs:
             } > out/lx-$k.txt 2>&1 || true
             pkill -f -- '-R 12049:127.0.0.1:2049' || true
             timeout 900 sh ci/exclmain/pnfs2.sh $k > out/pnfs2-$k.txt 2>&1 || true
+            sleep 60
+            ssh -o ConnectTimeout=30 freebsd 'uptime; sysctl -n kern.boottime; dmesg -a | grep -n -i -B3 -A40 -E "panic|fatal trap|lock order" | head -120' > out/pnfs2-$k-after.txt 2>&1 || true
+            sh ci/exclmain/boot.sh kernel.$k > /dev/null 2>&1 || true
           done
       - name: GUARDED4, before and after
         if: ${{ !inputs.pnfs_only }}
