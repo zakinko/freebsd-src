@@ -23,7 +23,7 @@ setup)
 start)
 	service nfsd onestop >/dev/null 2>&1; service mountd onestop >/dev/null 2>&1
 	umount -f /data0 2>/dev/null; mkdir -p /data0
-	timeout 60 mount -t nfs -o nfsv4,minorversion=2,soft,retrans=2,port=12050 10.0.2.2:/ /data0 ||
+	timeout 60 mount -t nfs -o nfsv4,minorversion=2,soft,retrans=2,port=12050 192.168.122.2:/ /data0 ||
 	    { echo "DS mount failed"; exit 1; }
 	ls /data0 | head -3
 	sysrc nfs_server_flags='-t -n 4 -p 127.0.0.1:/data0' >/dev/null

@@ -12,7 +12,7 @@ p=$!
 sleep 2
 for v in 1 2; do
 	echo "##### pNFS, NFSv4.$v"
-	timeout 60 mount -t nfs -o nfsv4,minorversion=$v,pnfs,port=12051 10.0.2.2:/xp /mnt/p ||
+	timeout 60 mount -t nfs -o nfsv4,minorversion=$v,pnfs,port=12051 192.168.122.2:/xp /mnt/p ||
 	    { echo "    mount failed"; continue; }
 	nfsstat -m | grep -A1 /mnt/p | tail -1 | tr , '\n' | grep -E 'pnfs|minorversion'
 	as m1 "mktemp /mnt/p/a/n$v.XXXXXX"
