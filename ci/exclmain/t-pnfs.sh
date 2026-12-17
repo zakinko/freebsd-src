@@ -15,10 +15,15 @@ P=$O/pool; mkdir -p $P
 rm -f $P/pn.img; truncate -s 256m $P/pn.img
 zpool create -f -m none pn $P/pn.img || exit 1
 mkdir -p $J/ds /data0 /xp
-mount -t nullfs / $J/ds
-mount -t tmpfs tmpfs $J/ds/var/run
-mount -t tmpfs tmpfs $J/ds/var/db
-mkdir -p $J/ds/dsd
+# The DS root must not see the host's mount of the DS itself: with a
+# nullfs of / as its root the DS nfsd waited on the vnode of that NFS
+# mount (2026-12-18).  So the root is a tmpfs with the system read-only
+# in it.
+mount -t tmpfs tmpfs $J/ds
+for d in bin sbin lib libexec usr etc; do
+	mkdir -p $J/ds/$d; mount -t nullfs -o ro /$d $J/ds/$d
+done
+mkdir -p $J/ds/var/run $J/ds/var/db $J/ds/var/log $J/ds/tmp $J/ds/dev $J/ds/dsd
 mount -t tmpfs tmpfs $J/ds/dsd
 i=0; while [ $i -lt 20 ]; do mkdir $J/ds/dsd/ds$i; i=$((i + 1)); done
 chmod 700 $J/ds/dsd $J/ds/dsd/ds*
@@ -33,7 +38,7 @@ jail -c name=ds path=$J/ds host.hostname=ds vnet vnet.interface=${e1}b \
 jexec ds ifconfig lo0 127.0.0.1/8 up
 jexec ds ifconfig ${e1}b inet 10.9.2.2/24 up
 printf 'V4: /dsd -sec=sys\n/dsd -maproot=root -network 10.9.2.0/24\n' >/etc/exports.ds
-jexec ds sh -c 'syslogd -s -P /var/run/syslog.pid; rpcbind && mountd /etc/exports.ds && nfsd -t -n 4'
+jexec ds sh -c 'syslogd -s -P /var/run/syslog.pid -f /dev/null; rpcbind && mountd /etc/exports.ds && nfsd -t -n 4'
 sleep 2
 jexec ds sockstat -4 -l | grep -w 2049
 timeout 60 mount -t nfs -o nfsv4,minorversion=2,soft,retrans=2 10.9.2.2:/ /data0
@@ -97,7 +102,8 @@ service nfscbd onestop
 service nfsd onestop; service mountd onestop
 umount -f /data0
 jail -r ds
-umount -f $J/ds/dev $J/ds/dsd $J/ds/var/run $J/ds/var/db
+umount -f $J/ds/dev $J/ds/dsd
+for d in bin sbin lib libexec usr etc; do umount -f $J/ds/$d; done
 umount -f $J/ds
 zfs destroy -r pn/xp; zpool destroy pn
 ifconfig ${e1}a destroy
