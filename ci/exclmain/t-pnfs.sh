@@ -39,7 +39,7 @@ jexec ds sockstat -4 -l | grep -w 2049
 timeout 60 mount -t nfs -o nfsv4,minorversion=2,soft,retrans=2 10.9.2.2:/ /data0
 ls -la /data0 | head -4
 printf 'V4: / -sec=sys\n/xp -maproot=root 127.0.0.1\n' >/etc/exports
-sysctl vfs.nfsd.enable_stringtouid=1 vfs.nfs.enable_uidtostring=1
+sysctl vfs.nfsd.enable_stringtouid=1 vfs.nfs.enable_uidtostring=1 vfs.nfsd.server_max_nfsvers=4 vfs.nfsd.server_min_nfsvers=4
 service mountd onestart
 nfsd -t -n 4 -p 10.9.2.2:/data0
 sleep 3
