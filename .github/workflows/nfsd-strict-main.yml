@@ -11,7 +11,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 180
     env:
-      IMG: FreeBSD-16.0-CURRENT-amd64-ufs.qcow2.xz
+      IMG: FreeBSD-16.0-CURRENT-amd64-BASIC-CLOUDINIT-ufs.qcow2.xz
     steps:
       - uses: actions/checkout@v4
         with:
@@ -22,13 +22,22 @@ jobs:
           curl -fsSI https://download.freebsd.org/snapshots/VM-IMAGES/16.0-CURRENT/amd64/Latest/$IMG |
             tr -d '\r' | sed -n 's/^last-modified: //Ip' > img-date
           cat img-date
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
+        id: cache
+        with:
+          path: img/${{ env.IMG }}
+          key: fbsd-main-img-${{ hashFiles('img-date') }}
+      - name: fetch
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: mkdir -p img && curl -fso img/$IMG https://download.freebsd.org/snapshots/VM-IMAGES/16.0-CURRENT/amd64/Latest/$IMG
+      - if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
         with:
           path: img/${{ env.IMG }}
           key: fbsd-main-img-${{ hashFiles('img-date') }}
       - name: boot
         run: |
-          sudo apt-get -qq update && sudo apt-get -qq install -y qemu-system-x86 qemu-utils >/dev/null
+          sudo apt-get -qq update && sudo apt-get -qq install -y qemu-system-x86 qemu-utils genisoimage >/dev/null
           sudo chmod 666 /dev/kvm
           sh ci/nfsd-strict/main-vm.sh boot
       - name: probe the snapshot kernel

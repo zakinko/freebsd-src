@@ -11,19 +11,28 @@ waitssh() {
 start() {
 	qemu-system-x86_64 -enable-kvm -cpu host -smp 4 -m 12288 -display none \
 	    -drive file=vm.qcow2,if=virtio -nic user,model=virtio-net-pci,hostfwd=tcp::2222-:22 \
-	    -serial unix:serial.sock,server,nowait -daemonize -pidfile qemu.pid
-	sleep 2
-	python3 ci/nfsd-strict/console.py serial.sock serial.log ${1:-}
+	    -drive file=seed.iso,media=cdrom -serial file:serial.log -daemonize -pidfile qemu.pid
 }
 case $1 in
 boot)
-	mkdir -p img
-	[ -f img/$IMG ] || curl -fso img/$IMG https://download.freebsd.org/snapshots/VM-IMAGES/16.0-CURRENT/amd64/Latest/$IMG
-	xz -dc img/$IMG > vm.raw
-	qemu-img convert -O qcow2 vm.raw vm.qcow2 && rm vm.raw
+	xz -T0 -dc img/$IMG > vm.qcow2
 	qemu-img resize vm.qcow2 +40G
 	ssh-keygen -q -t ed25519 -N '' -f key
-	start "$(cat key.pub)"
+	# NoCloud seed for nuageinit: let the key in as root.
+	mkdir -p seed
+	printf 'instance-id: nfsd-strict\nlocal-hostname: fbsd\n' > seed/meta-data
+	{
+		echo '#cloud-config'
+		echo 'ssh_authorized_keys:'
+		echo "  - $(cat key.pub)"
+		echo 'runcmd:'
+		echo '  - mkdir -p -m 700 /root/.ssh'
+		echo "  - echo '$(cat key.pub)' > /root/.ssh/authorized_keys"
+		echo "  - echo 'PermitRootLogin prohibit-password' >> /etc/ssh/sshd_config"
+		echo '  - service sshd restart'
+	} > seed/user-data
+	genisoimage -quiet -o seed.iso -V cidata -J -r seed
+	start
 	waitssh
 	$S 'service growfs onestart >/dev/null 2>&1 || true; df -h /; uname -a; cc --version | head -1'
 	;;
