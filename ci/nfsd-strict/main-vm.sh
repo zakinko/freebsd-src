@@ -44,8 +44,8 @@ build)
 	    echo "mountd: $(strings /usr/sbin/mountd | grep -c "^strictaccess$") strictaccess" &&
 	    cp /boot/kernel/kernel /var/tmp/kernel.orig &&
 	    { make -j5 buildkernel KERNCONF=GENERIC >/var/tmp/bk.log 2>&1 || { tail -60 /var/tmp/bk.log; exit 1; }; } &&
-	    make installkernel KERNCONF=GENERIC >/var/tmp/ik.log 2>&1 &&
-	    sha256 -q /usr/obj/usr/src/amd64.amd64/sys/GENERIC/kernel /boot/kernel/kernel'
+	    { make installkernel KERNCONF=GENERIC >/var/tmp/ik.log 2>&1 || { tail -40 /var/tmp/ik.log; exit 1; }; } &&
+	    ls /usr/obj/usr/src/*/sys/GENERIC/kernel && sha256 -q /usr/obj/usr/src/*/sys/GENERIC/kernel /boot/kernel/kernel'
 	;;
 before)
 	$S 'mkdir -p /root/ci' && tar -C ci -cf - nfsd-strict | $S 'tar -C /root/ci -xf -'

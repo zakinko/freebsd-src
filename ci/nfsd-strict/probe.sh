@@ -29,4 +29,10 @@ for m in m3 m4; do
     sed "s/^/$label $v $w /" /var/tmp/out-$m-$who
   done
 done
+[ -x /var/tmp/probe-create ] || cc -O -Wall -o /var/tmp/probe-create "$(dirname "$0")/create.c"
+for m in m3 m4; do
+  v=v3; [ $m = m4 ] && v=v4
+  rm -f /tp/e/c-$m
+  su -m u1 -c "/var/tmp/probe-create /$m/c-$m" 2>&1 | sed "s/^/$label $v owner-ro /"
+done
 umount -f /m3 /m4
