@@ -8,7 +8,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   freebsd-main:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 180
     env:
       IMG: FreeBSD-16.0-CURRENT-amd64-BASIC-CLOUDINIT-ufs.qcow2.xz
@@ -37,7 +37,7 @@ jobs:
           key: fbsd-main-img-${{ hashFiles('img-date') }}
       - name: boot
         run: |
-          sudo apt-get -qq update && sudo apt-get -qq install -y qemu-system-x86 qemu-utils genisoimage >/dev/null
+          { sudo apt-get -qq update || true; } && sudo apt-get -qq install -y qemu-system-x86 qemu-utils genisoimage >/dev/null
           sudo chmod 666 /dev/kvm
           sh ci/nfsd-strict/main-vm.sh boot
       - name: probe the snapshot kernel
