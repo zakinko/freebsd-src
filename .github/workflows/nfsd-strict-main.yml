@@ -1,0 +1,41 @@
+name: nfsd strictaccess (FreeBSD main)
+on:
+  push:
+    branches: [nfsd-strict-access-20261221]
+  workflow_dispatch:
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  freebsd-main:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    env:
+      IMG: FreeBSD-16.0-CURRENT-amd64-ufs.qcow2.xz
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: ci/nfsd-strict
+      - name: snapshot image
+        id: img
+        run: |
+          curl -fsSI https://download.freebsd.org/snapshots/VM-IMAGES/16.0-CURRENT/amd64/Latest/$IMG |
+            tr -d '\r' | sed -n 's/^last-modified: //Ip' > img-date
+          cat img-date
+      - uses: actions/cache@v4
+        with:
+          path: img/${{ env.IMG }}
+          key: fbsd-main-img-${{ hashFiles('img-date') }}
+      - name: boot
+        run: |
+          sudo apt-get -qq update && sudo apt-get -qq install -y qemu-system-x86 qemu-utils >/dev/null
+          sudo chmod 666 /dev/kvm
+          sh ci/nfsd-strict/main-vm.sh boot
+      - name: probe the snapshot kernel
+        run: sh ci/nfsd-strict/main-vm.sh before
+      - name: build the change in the VM
+        run: sh ci/nfsd-strict/main-vm.sh build ${{ github.sha }}
+      - name: probe the new kernel
+        run: sh ci/nfsd-strict/main-vm.sh after
+      - if: always()
+        run: tail -c 20000 serial.log || true
