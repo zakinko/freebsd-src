@@ -54,6 +54,7 @@ static ufs2_daddr_t indir_blkatoff(ufs2_daddr_t, ino_t, ufs_lbn_t, ufs_lbn_t,
 static int snapclean(struct inodesc *idesc);
 static void chkcopyonwrite(struct fs *, ufs2_daddr_t,
     ufs2_daddr_t (*checkblkavail)(ufs2_daddr_t, long));
+static void setinodetime(void);
 
 int
 ckinode(union dinode *dp, struct inodesc *idesc)
@@ -436,6 +437,8 @@ ginode(ino_t inumber, struct inode *ip)
 	if (inumber < UFS_ROOTINO || inumber >= maxino)
 		errx(EEXIT, "bad inode number %ju to ginode",
 		    (uintmax_t)inumber);
+	/* This may come before pass 1, or without it. */
+	setinodetime();
 	ip->i_number = inumber;
 	if (inumber >= firstinum && inumber < lastinum) {
 		/* contents in getnextino() cache */
@@ -635,15 +638,13 @@ getnextinode(ino_t inumber, int rebuiltcg)
 	return (dp);
 }
 
-void
-setinodebuf(int cg, ino_t inosused)
+static void
+setinodetime(void)
 {
 	struct timespec time;
-	ino_t inum;
 
 	/*
 	 * Get the current value of the present time.
-	 * This will happen before each cylinder group is scanned.
 	 * If for some reason getting the time fails, we will use
 	 * the last time that the superblock was updated.
 	 */
@@ -652,6 +653,15 @@ setinodebuf(int cg, ino_t inosused)
 		now = time.tv_sec;
 	else
 		now = sblock.fs_time;
+}
+
+void
+setinodebuf(int cg, ino_t inosused)
+{
+	ino_t inum;
+
+	/* This will happen before each cylinder group is scanned. */
+	setinodetime();
 	inum = cg * sblock.fs_ipg;
 	lastvalidinum = inum + inosused - 1;
 	nextinum = inum;
