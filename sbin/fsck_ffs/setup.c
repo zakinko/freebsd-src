@@ -56,6 +56,7 @@ int snapcnt;			       /* number of active snapshots */
 char *copybuf;			       /* buffer to copy snapshot blocks */
 
 static int sbhashfailed;
+static int insnapshot;		       /* file to be checked is a snapshot */
 #define POWEROF2(num)	(((num) & ((num) - 1)) == 0)
 
 static void saverecovery(int readfd, int writefd);
@@ -179,8 +180,12 @@ setup(char *dev)
 	 * Collect any snapshot inodes so that we can allow them to
 	 * claim any blocks that we free. The code for doing this is
 	 * imported here and into inode.c from sys/ufs/ffs/ffs_snapshot.c.
+	 *
+	 * In a snapshot the superblock still lists the older snapshots,
+	 * but ffs_snapshot() has cleared their inodes. As we never write
+	 * to a snapshot, we do not need them there.
 	 */
-	for (snapcnt = 0; snapcnt < FSMAXSNAP; snapcnt++) {
+	for (snapcnt = 0; insnapshot == 0 && snapcnt < FSMAXSNAP; snapcnt++) {
 		if (sblock.fs_snapinum[snapcnt] == 0)
 			break;
 		ginode(sblock.fs_snapinum[snapcnt], &ip);
@@ -390,6 +395,8 @@ openfilesys(char *dev)
 	}
 	if (saved_fsreadfd != -1)
 		close(saved_fsreadfd);
+	insnapshot = S_ISREG(statb.st_mode) &&
+	    (statb.st_flags & SF_SNAPSHOT) != 0;
 	return (1);
 }
 
