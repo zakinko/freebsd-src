@@ -78,14 +78,7 @@ g_journal_ufs_dirty(struct g_consumer *cp)
 		    ("g_journal_ufs_dirty: non-NULL fs %p\n", fs));
 		return;
 	}
-	/*
-	 * Do not use or change summary information, so free it now
-	 * to avoid unnecessarily writing it back out in ffs_sbput().
-	 */
-	g_free(fs->fs_csp);
-	g_free(fs->fs_si);
-	fs->fs_si = NULL;
-
+	/* UFS_NOCSUM leaves fs_si NULL, there is no summary information. */
 	GJ_DEBUG(0, "clean=%d flags=0x%x", fs->fs_clean, fs->fs_flags);
 	fs->fs_clean = 0;
 	fs->fs_flags |= FS_NEEDSFSCK | FS_UNCLEAN;
